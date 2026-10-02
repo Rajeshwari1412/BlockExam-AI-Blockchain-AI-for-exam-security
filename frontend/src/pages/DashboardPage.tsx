@@ -5,9 +5,11 @@ import { ThreatRadarChart } from '../components/dashboard/ThreatRadarChart';
 import { RiskDistributionChart } from '../components/dashboard/RiskDistributionChart';
 import { AgentNetworkGraph } from '../components/dashboard/AgentNetworkGraph';
 import { RecentEventsTable } from '../components/dashboard/RecentEventsTable';
+import { NetworkTopologyMap } from '../components/dashboard/NetworkTopologyMap';
+import { FeatureAttributionModal } from '../components/dashboard/FeatureAttributionModal';
 import { api } from '../services/api';
 import { DashboardMetrics, ActivityEvent } from '../types';
-import { ShieldCheck, RefreshCw, Zap } from 'lucide-react';
+import { ShieldCheck, RefreshCw, Zap, Cpu } from 'lucide-react';
 import { useWebSocket } from '../context/WebSocketContext';
 
 interface DashboardPageProps {
@@ -17,6 +19,8 @@ interface DashboardPageProps {
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [events, setEvents] = useState<ActivityEvent[]>([]);
+  const [isXaiModalOpen, setIsXaiModalOpen] = useState<boolean>(false);
+  const [selectedEventData, setSelectedEventData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const { latestActivity, latestAlert } = useWebSocket();
 
@@ -39,7 +43,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     loadData();
   }, []);
 
-  // Update on incoming WebSocket events
   useEffect(() => {
     if (latestActivity) {
       setEvents((prev) => [latestActivity, ...prev.slice(0, 11)]);
@@ -74,11 +77,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
         <div className="flex items-center gap-2">
           <button
+            onClick={() => setIsXaiModalOpen(true)}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-mono transition-all"
+          >
+            <Cpu className="h-4 w-4 text-cyan-400" />
+            <span>Explainable AI (XAI)</span>
+          </button>
+          <button
             onClick={() => onNavigate('simulator')}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold text-xs font-mono shadow-lg shadow-cyan-950 transition-all hover:scale-105"
           >
             <Zap className="h-4 w-4" />
-            <span>Launch Threat Simulator</span>
+            <span>Threat Simulator</span>
           </button>
           <button
             onClick={loadData}
@@ -92,6 +102,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
       {/* Metric Cards Row */}
       <MetricCards metrics={metrics.summary} />
+
+      {/* Visual Network Defense Topology */}
+      <NetworkTopologyMap />
 
       {/* Agent Coordination Pipeline */}
       <AgentNetworkGraph />
@@ -113,6 +126,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
       <RecentEventsTable
         events={events}
         onVerifyBlockchain={(uuid) => onNavigate('blockchain', uuid)}
+      />
+
+      {/* Feature Attribution XAI Modal */}
+      <FeatureAttributionModal
+        isOpen={isXaiModalOpen}
+        onClose={() => setIsXaiModalOpen(false)}
+        eventData={selectedEventData}
       />
     </div>
   );

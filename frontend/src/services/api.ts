@@ -113,12 +113,24 @@ export const api = {
     const res = await apiClient.get('/exams');
     return res.data;
   },
+  getExamDetail: async (examId: string) => {
+    const res = await apiClient.get(`/exams/${examId}`);
+    return res.data;
+  },
   getQuestionPaperVault: async (): Promise<QuestionPaper[]> => {
     const res = await apiClient.get('/exams/papers/vault');
     return res.data;
   },
   accessQuestionPaper: async (paperId: string, action: 'VIEW' | 'DOWNLOAD') => {
     const res = await apiClient.post(`/exams/papers/access/${paperId}?action=${action}`);
+    return res.data;
+  },
+  getLiveExamSessions: async () => {
+    const res = await apiClient.get('/exams/sessions/live');
+    return res.data;
+  },
+  takeProctorAction: async (sessionId: string, action: 'WARN' | 'TERMINATE' | 'CLEAR') => {
+    const res = await apiClient.post(`/exams/sessions/${sessionId}/proctor-action?action=${action}`);
     return res.data;
   },
 

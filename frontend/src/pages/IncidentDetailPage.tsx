@@ -4,6 +4,7 @@ import { SecurityIncident } from '../types';
 import { IncidentTimeline } from '../components/incidents/IncidentTimeline';
 import { EvidenceViewer } from '../components/incidents/EvidenceViewer';
 import { AnalystActionModal } from '../components/incidents/AnalystActionModal';
+import { ForensicReportModal } from '../components/incidents/ForensicReportModal';
 import {
   ArrowLeft,
   ShieldAlert,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Zap,
   Edit3,
+  Printer,
   RefreshCw
 } from 'lucide-react';
 
@@ -30,6 +32,7 @@ export const IncidentDetailPage: React.FC<IncidentDetailPageProps> = ({
 }) => {
   const [incident, setIncident] = useState<SecurityIncident | null>(null);
   const [isActionModalOpen, setIsActionModalOpen] = useState<boolean>(false);
+  const [isReportModalOpen, setIsReportModalOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const loadDetail = async () => {
@@ -82,6 +85,13 @@ export const IncidentDetailPage: React.FC<IncidentDetailPageProps> = ({
         </button>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsReportModalOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-mono transition-all"
+          >
+            <Printer className="h-4 w-4 text-indigo-400" />
+            <span>Export Forensic Dossier</span>
+          </button>
           <button
             onClick={() => setIsActionModalOpen(true)}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs font-mono shadow-lg shadow-cyan-950 transition-all hover:scale-105"
@@ -152,12 +162,18 @@ export const IncidentDetailPage: React.FC<IncidentDetailPageProps> = ({
         </div>
       </div>
 
-      {/* Modal */}
+      {/* Modals */}
       <AnalystActionModal
         incidentId={incident.id}
         isOpen={isActionModalOpen}
         onClose={() => setIsActionModalOpen(false)}
         onActionComplete={loadDetail}
+      />
+
+      <ForensicReportModal
+        incident={incident}
+        isOpen={isReportModalOpen}
+        onClose={() => setIsReportModalOpen(false)}
       />
     </div>
   );
