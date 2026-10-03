@@ -52,6 +52,19 @@ export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({ initia
           <span>Refresh Ledger</span>
         </button>
       </div>
+      <div className="p-4 rounded-2xl bg-indigo-950/30 border border-indigo-500/30 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-slate-300">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/40 shrink-0">
+            <ShieldCheck className="h-5 w-5" />
+          </div>
+          <div className="space-y-0.5">
+            <p className="font-bold text-white">Why is Blockchain used here?</p>
+            <p className="text-slate-300 text-[11px] leading-relaxed">
+              Standard server logs can be altered by rogue administrators to hide leaked papers. In ExamSentinel, every critical access is cryptographically hashed with <strong>SHA-256</strong> and stored on an <strong>immutable blockchain ledger</strong>. Try the <em>Tampering Simulation Sandbox</em> below to see how any database alteration is immediately exposed!
+            </p>
+          </div>
+        </div>
+      </div>
 
       {/* Verification Tool */}
       <BlockchainVerifier initialEventUuid={selectedUuid} />

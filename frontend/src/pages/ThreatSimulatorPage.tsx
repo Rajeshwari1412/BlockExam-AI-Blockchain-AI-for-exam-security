@@ -95,6 +95,19 @@ export const ThreatSimulatorPage: React.FC<ThreatSimulatorPageProps> = ({ onNavi
           </p>
         </div>
       </div>
+      <div className="p-4 rounded-2xl bg-amber-950/20 border border-amber-500/30 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-slate-300">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+            <Zap className="h-5 w-5" />
+          </div>
+          <div className="space-y-0.5">
+            <p className="font-bold text-white">How this simulator works:</p>
+            <p className="text-slate-300 text-[11px] leading-relaxed">
+              This interactive sandbox simulates a real-life insider attack progression (e.g. an exam coordinator attempting off-hours paper downloads, large USB file transfers, and abnormal logins). Click <strong>"Run Full Scenario"</strong> to see each AI agent react and calculate live risk scores in real-time!
+            </p>
+          </div>
+        </div>
+      </div>
 
       {notification && (
         <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-700/60 text-xs font-mono text-cyan-200 flex items-center justify-between">
