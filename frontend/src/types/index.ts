@@ -110,6 +110,36 @@ export interface BlockchainVerificationResult {
   discrepancy_details?: string;
 }
 
+export interface MerkleProofStep {
+  position: 'left' | 'right';
+  hash: string;
+}
+
+export interface MerkleBatch {
+  id: string;
+  batch_code: string;
+  merkle_root: string;
+  record_count: number;
+  event_uuids: string[];
+  block_number: number;
+  transaction_hash: string;
+  contract_address: string;
+  created_at: string;
+}
+
+export interface MerkleProofResponse {
+  event_uuid: string;
+  batch_code: string;
+  merkle_root: string;
+  leaf_hash: string;
+  leaf_index: number;
+  record_count: number;
+  proof: MerkleProofStep[];
+  is_verified: boolean;
+  block_number: number;
+  transaction_hash: string;
+}
+
 export interface AgentMetadata {
   id: string;
   name: string;
@@ -156,6 +186,89 @@ export interface QuestionPaper {
   max_allowed_downloads: number;
   status: string;
   created_at: string;
+}
+
+export interface ExamQuestionPublic {
+  id: string;
+  question_text: string;
+  question_type: string;
+  options: string[];
+  marks: number;
+  difficulty: string;
+}
+
+export interface QuestionResultDetail {
+  question_id: string;
+  question_text: string;
+  selected_option: string | null;
+  correct_option: string;
+  is_correct: boolean;
+  marks_earned: number;
+  max_marks: number;
+}
+
+export interface ExamSubmissionOut {
+  submission_uuid: string;
+  certificate_uuid: string;
+  exam_id: string;
+  exam_code: string;
+  exam_title: string;
+  candidate_id: string;
+  candidate_name: string;
+  candidate_email: string;
+  score: number;
+  total_marks: number;
+  percentage: number;
+  grade: string;
+  passed: boolean;
+  tab_switches: number;
+  submission_hash: string;
+  is_blockchain_anchored: boolean;
+  blockchain_tx_hash?: string;
+  blockchain_block_number?: number;
+  created_at: string;
+  results_breakdown?: QuestionResultDetail[];
+}
+
+export interface CertificateVerificationResponse {
+  certificate_uuid: string;
+  submission_uuid?: string;
+  is_valid: boolean;
+  status: 'VERIFIED_AUTHENTIC' | 'TAMPER_DETECTED' | 'NOT_ANCHORED' | 'NOT_FOUND';
+  candidate_name: string;
+  candidate_email: string;
+  exam_title: string;
+  exam_code: string;
+  score: number;
+  total_marks: number;
+  percentage: number;
+  grade: string;
+  passed: boolean;
+  ledger_hash: string;
+  current_computed_hash: string;
+  transaction_hash: string;
+  block_number: number;
+  anchored_at?: string;
+  discrepancy_details?: string;
+}
+
+export interface CreateExamQuestionInput {
+  question_text: string;
+  question_type: string;
+  options: string[];
+  correct_answer: string;
+  marks: number;
+  difficulty: string;
+}
+
+export interface CreateExamInput {
+  exam_code: string;
+  title: string;
+  subject: string;
+  duration_minutes: number;
+  total_marks: number;
+  passing_marks: number;
+  questions: CreateExamQuestionInput[];
 }
 
 export interface ScenarioStep {

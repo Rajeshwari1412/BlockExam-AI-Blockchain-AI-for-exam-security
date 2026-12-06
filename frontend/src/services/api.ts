@@ -6,15 +6,21 @@ import {
   SecurityAlert,
   BlockchainRecord,
   BlockchainVerificationResult,
+  MerkleBatch,
+  MerkleProofResponse,
   AgentMetadata,
   AgentRun,
   Examination,
   QuestionPaper,
   ScenarioStep,
-  DashboardMetrics
+  DashboardMetrics,
+  ExamQuestionPublic,
+  ExamSubmissionOut,
+  CertificateVerificationResponse,
+  CreateExamInput
 } from '../types';
 
-const API_BASE_URL = 'http://localhost:8000/api/v1';
+const API_BASE_URL = (import.meta as any).env?.DEV ? '/api/v1' : 'http://localhost:8000/api/v1';
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -32,9 +38,39 @@ apiClient.interceptors.request.use((config) => {
 });
 
 export const api = {
-  // Auth
-  login: async (email: string, password: string) => {
-    const res = await apiClient.post('/auth/login', { email, password });
+  // Auth & TOTP MFA
+  login: async (email: string, password: string, totpCode?: string) => {
+    const res = await apiClient.post('/auth/login', {
+      email,
+      password,
+      ...(totpCode ? { totp_code: totpCode } : {}),
+    });
+    return res.data;
+  },
+  register: async (data: {
+    email: string;
+    full_name: string;
+    role: string;
+    department?: string;
+    password: string;
+  }): Promise<User> => {
+    const res = await apiClient.post('/auth/register', data);
+    return res.data;
+  },
+  getMfaStatus: async (): Promise<{ mfa_enabled: boolean; verified_at?: string | null }> => {
+    const res = await apiClient.get('/auth/mfa/status');
+    return res.data;
+  },
+  setupMfa: async (): Promise<{ secret: string; otpauth_uri: string; mfa_enabled: boolean }> => {
+    const res = await apiClient.post('/auth/mfa/setup');
+    return res.data;
+  },
+  verifyMfa: async (code: string): Promise<{ mfa_enabled: boolean; verified_at?: string | null }> => {
+    const res = await apiClient.post('/auth/mfa/verify', { code });
+    return res.data;
+  },
+  disableMfa: async (code: string): Promise<{ mfa_enabled: boolean; verified_at?: string | null }> => {
+    const res = await apiClient.post('/auth/mfa/disable', { code });
     return res.data;
   },
   getCurrentUser: async (): Promise<User> => {
@@ -79,6 +115,10 @@ export const api = {
     const res = await apiClient.post(`/incidents/${incidentId}/action`, action);
     return res.data;
   },
+  aiAnalyzeIncident: async (incidentId: string) => {
+    const res = await apiClient.post(`/incidents/${incidentId}/ai-analyze`);
+    return res.data;
+  },
   getAlerts: async (): Promise<SecurityAlert[]> => {
     const res = await apiClient.get('/incidents/alerts');
     return res.data;
@@ -95,6 +135,18 @@ export const api = {
   },
   simulateDatabaseTamper: async (eventUuid: string) => {
     const res = await apiClient.post(`/blockchain/tamper-demo/${eventUuid}`);
+    return res.data;
+  },
+  anchorMerkleBatch: async (limit: number = 25): Promise<MerkleBatch> => {
+    const res = await apiClient.post(`/blockchain/merkle/anchor-batch?limit=${limit}`);
+    return res.data;
+  },
+  getMerkleBatches: async (): Promise<MerkleBatch[]> => {
+    const res = await apiClient.get('/blockchain/merkle/batches');
+    return res.data;
+  },
+  getMerkleProof: async (eventUuid: string): Promise<MerkleProofResponse> => {
+    const res = await apiClient.get(`/blockchain/merkle/proof/${eventUuid}`);
     return res.data;
   },
 
@@ -115,6 +167,38 @@ export const api = {
   },
   getExamDetail: async (examId: string) => {
     const res = await apiClient.get(`/exams/${examId}`);
+    return res.data;
+  },
+  getPublicExamQuestions: async (examId: string): Promise<ExamQuestionPublic[]> => {
+    const res = await apiClient.get(`/exams/${examId}/questions-public`);
+    return res.data;
+  },
+  submitExam: async (examId: string, answers: Record<string, string>, tabSwitches: number = 0): Promise<ExamSubmissionOut> => {
+    const res = await apiClient.post(`/exams/${examId}/submit`, {
+      exam_id: examId,
+      answers,
+      tab_switches: tabSwitches
+    });
+    return res.data;
+  },
+  createExamWithQuestions: async (data: CreateExamInput) => {
+    const res = await apiClient.post('/exams/create-with-questions', data);
+    return res.data;
+  },
+  getMySubmissions: async (): Promise<ExamSubmissionOut[]> => {
+    const res = await apiClient.get('/exams/submissions/my');
+    return res.data;
+  },
+  getAllSubmissions: async (): Promise<ExamSubmissionOut[]> => {
+    const res = await apiClient.get('/exams/submissions/all');
+    return res.data;
+  },
+  verifyCertificate: async (certificateUuid: string): Promise<CertificateVerificationResponse> => {
+    const res = await apiClient.get(`/exams/submissions/verify/${certificateUuid}`);
+    return res.data;
+  },
+  simulateSubmissionTamper: async (submissionUuid: string) => {
+    const res = await apiClient.post(`/exams/submissions/${submissionUuid}/tamper-demo`);
     return res.data;
   },
   getQuestionPaperVault: async (): Promise<QuestionPaper[]> => {

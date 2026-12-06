@@ -1,75 +1,52 @@
 import React from 'react';
-import { Users, FileSpreadsheet, Activity, AlertOctagon, Flame, Bell, Boxes, ShieldCheck } from 'lucide-react';
+import { FileSpreadsheet, AlertOctagon, Flame, ShieldCheck } from 'lucide-react';
 import { DashboardMetrics } from '../../types';
 
 interface MetricCardsProps {
   metrics: DashboardMetrics['summary'];
+  onNavigate?: (page: string) => void;
 }
 
-export const MetricCards: React.FC<MetricCardsProps> = ({ metrics }) => {
+export const MetricCards: React.FC<MetricCardsProps> = ({ metrics, onNavigate }) => {
   const cards = [
     {
-      title: 'Monitored Users',
-      value: metrics.total_users || 0,
-      sub: '6 RBAC Roles Active',
-      icon: Users,
-      color: 'from-blue-500/20 to-cyan-500/20 text-cyan-400 border-cyan-500/30'
-    },
-    {
-      title: 'Active Examinations',
+      title: 'Active Exams',
       value: metrics.active_exams || 0,
-      sub: 'Scheduled & In-Progress',
+      sub: `${metrics.total_users || 0} registered accounts`,
       icon: FileSpreadsheet,
-      color: 'from-indigo-500/20 to-purple-500/20 text-indigo-400 border-indigo-500/30'
+      page: 'exams',
+      color: 'from-blue-500/15 to-cyan-500/10 text-cyan-300 border-cyan-500/30',
     },
     {
-      title: 'Telemetry Events',
-      value: metrics.total_events || 0,
-      sub: 'Processed by 7 Agents',
-      icon: Activity,
-      color: 'from-emerald-500/20 to-teal-500/20 text-emerald-400 border-emerald-500/30'
-    },
-    {
-      title: 'Active Incidents',
+      title: 'Open Security Incidents',
       value: metrics.active_incidents || 0,
-      sub: metrics.active_incidents > 0 ? 'Requires Analyst Review' : 'Nominal Baseline',
+      sub: metrics.active_incidents > 0 ? 'Needs analyst review' : 'All clear',
       icon: AlertOctagon,
-      color: metrics.active_incidents > 0 
-        ? 'from-rose-500/30 to-red-500/30 text-rose-400 border-rose-500/50 animate-pulse'
-        : 'from-slate-800 to-slate-900 text-slate-300 border-slate-700'
+      page: 'incidents',
+      color:
+        metrics.active_incidents > 0
+          ? 'from-rose-500/20 to-red-500/15 text-rose-300 border-rose-500/40'
+          : 'from-slate-800/80 to-slate-900 text-slate-200 border-slate-700',
     },
     {
       title: 'High-Risk Users',
       value: metrics.high_risk_users || 0,
-      sub: 'Risk Score >= 65/100',
+      sub: `${metrics.active_alerts || 0} unread alerts`,
       icon: Flame,
-      color: metrics.high_risk_users > 0
-        ? 'from-amber-500/30 to-orange-500/30 text-amber-400 border-amber-500/50'
-        : 'from-slate-800 to-slate-900 text-slate-300 border-slate-700'
+      page: 'incidents',
+      color:
+        metrics.high_risk_users > 0
+          ? 'from-amber-500/20 to-orange-500/15 text-amber-300 border-amber-500/40'
+          : 'from-slate-800/80 to-slate-900 text-slate-200 border-slate-700',
     },
     {
-      title: 'Active Alerts',
-      value: metrics.active_alerts || 0,
-      sub: 'WebSocket Dispatched',
-      icon: Bell,
-      color: metrics.active_alerts > 0
-        ? 'from-rose-500/20 to-amber-500/20 text-rose-300 border-rose-500/40'
-        : 'from-slate-800 to-slate-900 text-slate-300 border-slate-700'
-    },
-    {
-      title: 'Blockchain Anchors',
+      title: 'Blockchain Records',
       value: metrics.blockchain_anchors || 0,
-      sub: 'SHA-256 Hashes on Ledger',
-      icon: Boxes,
-      color: 'from-indigo-500/20 to-cyan-500/20 text-indigo-300 border-indigo-500/30'
-    },
-    {
-      title: 'Blockchain Ledger',
-      value: 'IMMUTABLE',
-      sub: 'Tamper-Evident Audit Proof',
+      sub: `${metrics.total_events || 0} total monitored events`,
       icon: ShieldCheck,
-      color: 'from-emerald-500/20 to-cyan-500/20 text-emerald-400 border-emerald-500/30'
-    }
+      page: 'blockchain',
+      color: 'from-emerald-500/15 to-indigo-500/15 text-emerald-300 border-emerald-500/30',
+    },
   ];
 
   return (
@@ -77,25 +54,23 @@ export const MetricCards: React.FC<MetricCardsProps> = ({ metrics }) => {
       {cards.map((c, i) => {
         const Icon = c.icon;
         return (
-          <div
+          <button
             key={i}
-            className={`p-4 rounded-2xl bg-gradient-to-br ${c.color} border backdrop-blur-md shadow-lg transition-all hover:scale-[1.02]`}
+            type="button"
+            onClick={() => onNavigate && onNavigate(c.page)}
+            className={`text-left p-5 rounded-2xl bg-gradient-to-br ${c.color} border backdrop-blur-md shadow-md transition-all hover:scale-[1.01]`}
           >
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-mono font-medium text-slate-400 uppercase tracking-wider">
-                {c.title}
-              </span>
-              <div className="p-2 rounded-xl bg-slate-900/60 border border-slate-700/40">
+              <span className="text-xs font-medium text-slate-300">{c.title}</span>
+              <div className="p-2 rounded-xl bg-slate-900/60 border border-slate-700/50">
                 <Icon className="h-4 w-4" />
               </div>
             </div>
-            <div className="text-2xl font-extrabold font-mono tracking-tight text-white mb-1">
+            <div className="text-3xl font-bold tracking-tight text-white mb-1">
               {c.value}
             </div>
-            <div className="text-[11px] font-mono text-slate-400">
-              {c.sub}
-            </div>
-          </div>
+            <div className="text-xs text-slate-400">{c.sub}</div>
+          </button>
         );
       })}
     </div>

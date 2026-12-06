@@ -2,10 +2,19 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User } from '../types';
 import { api } from '../services/api';
 
+export interface RegisterPayload {
+  email: string;
+  full_name: string;
+  role: string;
+  department?: string;
+  password: string;
+}
+
 interface AuthContextType {
   user: User | null;
   token: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
+  register: (data: RegisterPayload) => Promise<void>;
   logout: () => void;
   isLoading: boolean;
   switchDemoUser: (email: string) => Promise<void>;
@@ -24,34 +33,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           const u = await api.getCurrentUser();
           setUser(u);
-        } catch (err) {
-          console.warn('Session expired, logging in as default Security Analyst');
-          await autoLoginDefault();
+        } catch {
+          localStorage.removeItem('examsentinel_token');
+          setToken(null);
+          setUser(null);
         }
-      } else {
-        await autoLoginDefault();
       }
       setIsLoading(false);
     };
     initAuth();
   }, []);
 
-  const autoLoginDefault = async () => {
-    try {
-      const res = await api.login('analyst@examsentinel.edu', 'Sentinel@2026');
-      localStorage.setItem('examsentinel_token', res.access_token);
-      setToken(res.access_token);
-      setUser(res.user);
-    } catch (err) {
-      console.warn('Backend offline or not yet initialized');
-    }
-  };
-
-  const login = async (email: string, password: string) => {
-    const res = await api.login(email, password);
+  const login = async (email: string, password: string, totpCode?: string) => {
+    const res = await api.login(email, password, totpCode);
     localStorage.setItem('examsentinel_token', res.access_token);
     setToken(res.access_token);
     setUser(res.user);
+  };
+
+  const register = async (data: RegisterPayload) => {
+    await api.register(data);
+    await login(data.email, data.password);
   };
 
   const switchDemoUser = async (email: string) => {
@@ -65,7 +67,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isLoading, switchDemoUser }}>
+    <AuthContext.Provider value={{ user, token, login, register, logout, isLoading, switchDemoUser }}>
       {children}
     </AuthContext.Provider>
   );

@@ -77,7 +77,7 @@ export const App: React.FC = () => {
       case 'agents':
         return <AgentsPage />;
       case 'exams':
-        return <ExamManagementPage />;
+        return <ExamManagementPage onVerifyBlockchain={(uuid) => handleNavigate('blockchain', uuid)} />;
       default:
         return <DashboardPage onNavigate={handleNavigate} />;
     }

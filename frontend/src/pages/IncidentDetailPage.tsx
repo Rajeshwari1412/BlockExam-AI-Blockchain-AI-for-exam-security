@@ -16,7 +16,8 @@ import {
   Zap,
   Edit3,
   Printer,
-  RefreshCw
+  RefreshCw,
+  Sparkles
 } from 'lucide-react';
 
 interface IncidentDetailPageProps {
@@ -34,6 +35,22 @@ export const IncidentDetailPage: React.FC<IncidentDetailPageProps> = ({
   const [isActionModalOpen, setIsActionModalOpen] = useState<boolean>(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isAiAnalyzing, setIsAiAnalyzing] = useState<boolean>(false);
+  const [aiEngineBanner, setAiEngineBanner] = useState<string | null>(null);
+
+  const handleAiReanalyze = async () => {
+    setIsAiAnalyzing(true);
+    setAiEngineBanner(null);
+    try {
+      const res = await api.aiAnalyzeIncident(incidentId);
+      setAiEngineBanner(`Synthesized by ${res.analysis_engine} (Confidence: ${Math.round((res.confidence || 0.92) * 100)}%)`);
+      await loadDetail();
+    } catch (err) {
+      console.error('AI incident analysis failed', err);
+    } finally {
+      setIsAiAnalyzing(false);
+    }
+  };
 
   const loadDetail = async () => {
     try {
@@ -84,7 +101,15 @@ export const IncidentDetailPage: React.FC<IncidentDetailPageProps> = ({
           <span>Back to Incidents Queue</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleAiReanalyze}
+            disabled={isAiAnalyzing}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-600/60 text-xs font-mono transition-all disabled:opacity-50"
+          >
+            <Sparkles className={`h-4 w-4 text-cyan-400 ${isAiAnalyzing ? 'animate-spin' : ''}`} />
+            <span>{isAiAnalyzing ? 'Synthesizing...' : 'AI Deep Investigation'}</span>
+          </button>
           <button
             onClick={() => setIsReportModalOpen(true)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-mono transition-all"
@@ -138,6 +163,13 @@ export const IncidentDetailPage: React.FC<IncidentDetailPageProps> = ({
             <div className="text-slate-200 mt-0.5">{new Date(incident.created_at).toLocaleString()}</div>
           </div>
         </div>
+
+        {aiEngineBanner && (
+          <div className="p-2.5 rounded-lg bg-indigo-950/60 border border-indigo-500/40 text-xs font-mono text-indigo-200 flex items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+            <span>{aiEngineBanner}</span>
+          </div>
+        )}
 
         {incident.analyst_notes && (
           <div className="p-3 rounded-lg bg-slate-950/80 border border-cyan-800/50 text-xs font-mono text-slate-200">

@@ -25,7 +25,11 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     const connectWS = () => {
       try {
-        const socket = new WebSocket('ws://localhost:8000/api/v1/ws');
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = (import.meta as any).env?.DEV
+          ? `${wsProto}//${window.location.host}/api/v1/ws`
+          : 'ws://localhost:8000/api/v1/ws';
+        const socket = new WebSocket(wsUrl);
         wsRef.current = socket;
 
         socket.onopen = () => {

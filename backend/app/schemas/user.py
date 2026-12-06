@@ -14,6 +14,7 @@ class UserCreate(UserBase):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+    totp_code: Optional[str] = None
 
 class UserOut(UserBase):
     id: str
@@ -35,3 +36,18 @@ class TokenPayload(BaseModel):
     sub: Optional[str] = None
     role: Optional[str] = None
     exp: Optional[int] = None
+
+
+class MFAStatusResponse(BaseModel):
+    mfa_enabled: bool
+    verified_at: Optional[datetime] = None
+
+
+class MFASetupResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+    mfa_enabled: bool
+
+
+class MFAVerifyRequest(BaseModel):
+    code: str

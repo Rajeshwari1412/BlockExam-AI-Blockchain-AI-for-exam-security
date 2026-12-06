@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     RISK_SCORE_THRESHOLD_MEDIUM: float = 60.0
     RISK_SCORE_THRESHOLD_HIGH: float = 80.0
     AUTO_ALERT_THRESHOLD: float = 65.0
+
+    # Optional LLM Forensic Copilot (Gemini / OpenAI-compatible)
+    LLM_PROVIDER: str = "gemini"  # "gemini", "openai", or "deterministic"
+    LLM_MODEL: str = "gemini-2.5-flash"
+    GEMINI_API_KEY: str = ""
+    OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",

@@ -32,6 +32,7 @@ class User(Base):
     risk_scores = relationship("RiskScore", back_populates="user", cascade="all, delete-orphan")
     devices = relationship("Device", back_populates="user", cascade="all, delete-orphan")
     sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
+    submissions = relationship("ExamSubmission", back_populates="candidate", cascade="all, delete-orphan")
 
 class Role(Base):
     __tablename__ = "roles"
@@ -61,6 +62,7 @@ class Examination(Base):
     question_papers = relationship("QuestionPaper", back_populates="examination", cascade="all, delete-orphan")
     candidates = relationship("Candidate", back_populates="examination", cascade="all, delete-orphan")
     exam_sessions = relationship("ExamSession", back_populates="examination", cascade="all, delete-orphan")
+    submissions = relationship("ExamSubmission", back_populates="examination", cascade="all, delete-orphan")
 
 class Question(Base):
     __tablename__ = "questions"
@@ -121,6 +123,30 @@ class ExamSession(Base):
     anomaly_flag = Column(Boolean, default=False)
 
     examination = relationship("Examination", back_populates="exam_sessions")
+
+class ExamSubmission(Base):
+    __tablename__ = "exam_submissions"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    submission_uuid = Column(String(64), unique=True, index=True, nullable=False)
+    exam_id = Column(String(36), ForeignKey("examinations.id"), nullable=False)
+    candidate_id = Column(String(36), ForeignKey("users.id"), nullable=False)
+    answers_json = Column(Text, default="{}") # {question_id: answer_text}
+    score = Column(Float, default=0.0)
+    total_marks = Column(Float, default=100.0)
+    percentage = Column(Float, default=0.0)
+    grade = Column(String(10), default="P")
+    passed = Column(Boolean, default=True)
+    tab_switches = Column(Integer, default=0)
+    submission_hash = Column(String(64), nullable=False)
+    is_blockchain_anchored = Column(Boolean, default=False)
+    blockchain_tx_hash = Column(String(66), nullable=True)
+    blockchain_block_number = Column(Integer, nullable=True)
+    certificate_uuid = Column(String(64), unique=True, index=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+    examination = relationship("Examination", back_populates="submissions")
+    candidate = relationship("User", back_populates="submissions")
 
 class ActivityEvent(Base):
     __tablename__ = "activity_events"
@@ -318,3 +344,30 @@ class AuditLog(Base):
     target_resource = Column(String(100), nullable=False)
     details_json = Column(Text, default="{}")
     timestamp = Column(DateTime(timezone=True), default=utc_now)
+
+
+class MerkleBatch(Base):
+    __tablename__ = "merkle_batches"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    batch_code = Column(String(64), unique=True, index=True, nullable=False)
+    merkle_root = Column(String(64), nullable=False)
+    record_count = Column(Integer, default=0)
+    event_uuids_json = Column(Text, default="[]")
+    leaf_hashes_json = Column(Text, default="[]")
+    block_number = Column(Integer, default=1001)
+    transaction_hash = Column(String(66), nullable=False)
+    contract_address = Column(String(42), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+
+class UserMFAConfig(Base):
+    __tablename__ = "user_mfa_configs"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    user_id = Column(String(36), ForeignKey("users.id"), unique=True, nullable=False)
+    totp_secret = Column(String(64), nullable=False)
+    is_enabled = Column(Boolean, default=False)
+    backup_codes_json = Column(Text, default="[]")
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)

@@ -74,3 +74,84 @@ class ExamSessionOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+class QuestionItemInput(BaseModel):
+    question_text: str
+    question_type: str = "MCQ"
+    options: List[str] = []
+    correct_answer: str
+    marks: int = 5
+    difficulty: str = "MEDIUM"
+
+class ExamWithQuestionsCreate(BaseModel):
+    exam_code: str
+    title: str
+    subject: str
+    duration_minutes: int = 180
+    total_marks: int = 100
+    passing_marks: int = 40
+    questions: List[QuestionItemInput] = []
+
+class ExamQuestionPublic(BaseModel):
+    id: str
+    question_text: str
+    question_type: str
+    options: List[str]
+    marks: int
+    difficulty: str
+
+class ExamSubmissionRequest(BaseModel):
+    exam_id: str
+    answers: Dict[str, str] = {}
+    tab_switches: int = 0
+
+class QuestionResultDetail(BaseModel):
+    question_id: str
+    question_text: str
+    selected_option: Optional[str]
+    correct_option: str
+    is_correct: bool
+    marks_earned: int
+    max_marks: int
+
+class ExamSubmissionOut(BaseModel):
+    submission_uuid: str
+    certificate_uuid: str
+    exam_id: str
+    exam_code: str
+    exam_title: str
+    candidate_id: str
+    candidate_name: str
+    candidate_email: str
+    score: float
+    total_marks: float
+    percentage: float
+    grade: str
+    passed: bool
+    tab_switches: int
+    submission_hash: str
+    is_blockchain_anchored: bool
+    blockchain_tx_hash: Optional[str] = None
+    blockchain_block_number: Optional[int] = None
+    created_at: datetime
+    results_breakdown: Optional[List[QuestionResultDetail]] = None
+
+class CertificateVerificationResponse(BaseModel):
+    certificate_uuid: str
+    is_valid: bool
+    status: str
+    candidate_name: str
+    candidate_email: str
+    exam_title: str
+    exam_code: str
+    score: float
+    total_marks: float
+    percentage: float
+    grade: str
+    passed: bool
+    ledger_hash: str
+    current_computed_hash: str
+    transaction_hash: str
+    block_number: int
+    anchored_at: Optional[datetime] = None
+    discrepancy_details: Optional[str] = None

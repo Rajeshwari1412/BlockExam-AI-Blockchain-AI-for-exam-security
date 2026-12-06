@@ -3,9 +3,19 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models import User, BehaviorProfile
-from app.schemas.user import UserCreate, UserOut, Token, UserLogin
+from app.models import User, BehaviorProfile, UserMFAConfig
+from app.schemas.user import (
+    UserCreate,
+    UserOut,
+    Token,
+    UserLogin,
+    MFAStatusResponse,
+    MFASetupResponse,
+    MFAVerifyRequest,
+)
 from app.core.security import verify_password, get_password_hash, create_access_token, decode_access_token
+from app.core.totp import generate_totp_secret, verify_totp_code, build_otpauth_uri
+from datetime import datetime, timezone
 import json
 
 router = APIRouter(prefix="/auth", tags=["Authentication & RBAC"])
@@ -39,6 +49,14 @@ def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db:
     if user.is_suspended:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended")
 
+    mfa_cfg = db.query(UserMFAConfig).filter(UserMFAConfig.user_id == user.id).first()
+    if mfa_cfg and mfa_cfg.is_enabled:
+        if not body.totp_code or not verify_totp_code(mfa_cfg.totp_secret, body.totp_code):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="MFA_REQUIRED: Valid 6-digit TOTP authenticator code required"
+            )
+
     access_token = create_access_token(subject=user.id, role=user.role)
     return {
         "access_token": access_token,
@@ -56,6 +74,14 @@ def login_json(body: UserLogin, db: Session = Depends(get_db)):
         )
     if user.is_suspended:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended")
+
+    mfa_cfg = db.query(UserMFAConfig).filter(UserMFAConfig.user_id == user.id).first()
+    if mfa_cfg and mfa_cfg.is_enabled:
+        if not body.totp_code or not verify_totp_code(mfa_cfg.totp_secret, body.totp_code):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="MFA_REQUIRED: Valid 6-digit TOTP authenticator code required"
+            )
 
     access_token = create_access_token(subject=user.id, role=user.role)
     return {
@@ -101,3 +127,84 @@ def register_user(user_in: UserCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
     return user
+
+
+@router.get("/mfa/status", response_model=MFAStatusResponse)
+def get_mfa_status(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    cfg = db.query(UserMFAConfig).filter(UserMFAConfig.user_id == current_user.id).first()
+    return {
+        "mfa_enabled": bool(cfg and cfg.is_enabled),
+        "verified_at": cfg.verified_at if cfg else None,
+    }
+
+
+@router.post("/mfa/setup", response_model=MFASetupResponse)
+def setup_mfa_totp(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    secret = generate_totp_secret()
+    cfg = db.query(UserMFAConfig).filter(UserMFAConfig.user_id == current_user.id).first()
+    if cfg:
+        cfg.totp_secret = secret
+        cfg.is_enabled = False
+        cfg.verified_at = None
+    else:
+        cfg = UserMFAConfig(
+            user_id=current_user.id,
+            totp_secret=secret,
+            is_enabled=False,
+        )
+        db.add(cfg)
+    db.commit()
+
+    return {
+        "secret": secret,
+        "otpauth_uri": build_otpauth_uri(secret, current_user.email),
+        "mfa_enabled": False,
+    }
+
+
+@router.post("/mfa/verify", response_model=MFAStatusResponse)
+def verify_and_enable_mfa(
+    req: MFAVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    cfg = db.query(UserMFAConfig).filter(UserMFAConfig.user_id == current_user.id).first()
+    if not cfg:
+        raise HTTPException(status_code=400, detail="MFA setup not initiated")
+
+    if not verify_totp_code(cfg.totp_secret, req.code):
+        raise HTTPException(status_code=400, detail="Invalid or expired 6-digit TOTP code")
+
+    cfg.is_enabled = True
+    cfg.verified_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(cfg)
+
+    return {
+        "mfa_enabled": True,
+        "verified_at": cfg.verified_at,
+    }
+
+
+@router.post("/mfa/disable", response_model=MFAStatusResponse)
+def disable_mfa_totp(
+    req: MFAVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    cfg = db.query(UserMFAConfig).filter(UserMFAConfig.user_id == current_user.id).first()
+    if not cfg or not cfg.is_enabled:
+        return {"mfa_enabled": False, "verified_at": None}
+
+    if not verify_totp_code(cfg.totp_secret, req.code):
+        raise HTTPException(status_code=400, detail="Invalid 6-digit TOTP code")
+
+    cfg.is_enabled = False
+    db.commit()
+    return {"mfa_enabled": False, "verified_at": cfg.verified_at}

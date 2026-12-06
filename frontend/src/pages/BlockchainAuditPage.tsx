@@ -4,26 +4,25 @@ import { BlockchainRecord } from '../types';
 import { BlockchainVerifier } from '../components/blockchain/BlockchainVerifier';
 import { BlockExplorerTable } from '../components/blockchain/BlockExplorerTable';
 import { TamperDemoCard } from '../components/blockchain/TamperDemoCard';
-import { Boxes, ShieldCheck, RefreshCw } from 'lucide-react';
+import { MerkleProofPanel } from '../components/blockchain/MerkleProofPanel';
+import { CandidateCredentialsTable } from '../components/exams/CandidateCredentialsTable';
+import { Boxes, ShieldCheck, RefreshCw, Award, GitBranch, List } from 'lucide-react';
 
 interface BlockchainAuditPageProps {
   initialEventUuid?: string;
 }
 
 export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({ initialEventUuid = '' }) => {
+  const [activeTab, setActiveTab] = useState<'verify' | 'merkle' | 'explorer' | 'credentials'>('verify');
   const [records, setRecords] = useState<BlockchainRecord[]>([]);
   const [selectedUuid, setSelectedUuid] = useState<string>(initialEventUuid);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const loadRecords = async () => {
-    setIsLoading(true);
     try {
       const data = await api.getBlockchainRecords();
       setRecords(data);
     } catch (err) {
       console.error('Error fetching blockchain records', err);
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -31,49 +30,99 @@ export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({ initia
     loadRecords();
   }, []);
 
+  useEffect(() => {
+    if (initialEventUuid) {
+      setSelectedUuid(initialEventUuid);
+      setActiveTab('verify');
+    }
+  }, [initialEventUuid]);
+
+  const handleSelectEvent = (uuid: string) => {
+    setSelectedUuid(uuid);
+    setActiveTab('verify');
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-extrabold text-slate-100 flex items-center gap-2">
+          <h1 className="text-xl font-bold text-white flex items-center gap-2">
             <Boxes className="h-5 w-5 text-indigo-400" />
-            <span>Decentralized Blockchain Audit Ledger & Tamper Proofs</span>
+            <span>Blockchain Integrity &amp; Verification</span>
           </h1>
-          <p className="text-xs text-slate-400 font-mono mt-0.5">
-            Cryptographic SHA-256 Event Anchoring on EVM Smart Contract (AuditLedger.sol)
+          <p className="text-sm text-slate-400 mt-0.5">
+            Verify that exam logs and certificates have not been altered in the database.
           </p>
         </div>
 
-        <button
-          onClick={loadRecords}
-          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono transition-colors"
-        >
-          <RefreshCw className="h-4 w-4" />
-          <span>Refresh Ledger</span>
-        </button>
-      </div>
-      <div className="p-4 rounded-2xl bg-indigo-950/30 border border-indigo-500/30 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-slate-300">
-        <div className="flex items-start gap-3">
-          <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/40 shrink-0">
-            <ShieldCheck className="h-5 w-5" />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+            <button
+              onClick={() => setActiveTab('verify')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                activeTab === 'verify' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Verify &amp; Tamper Test</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('merkle')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                activeTab === 'merkle' ? 'bg-cyan-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              <span>Merkle Proofs</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('explorer')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                activeTab === 'explorer' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>Ledger Records ({records.length})</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('credentials')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                activeTab === 'credentials' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Award className="h-3.5 w-3.5" />
+              <span>Exam Certificates</span>
+            </button>
           </div>
-          <div className="space-y-0.5">
-            <p className="font-bold text-white">Why is Blockchain used here?</p>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              Standard server logs can be altered by rogue administrators to hide leaked papers. In ExamSentinel, every critical access is cryptographically hashed with <strong>SHA-256</strong> and stored on an <strong>immutable blockchain ledger</strong>. Try the <em>Tampering Simulation Sandbox</em> below to see how any database alteration is immediately exposed!
-            </p>
-          </div>
+
+          <button
+            onClick={loadRecords}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition-colors"
+          >
+            <RefreshCw className="h-4 w-4" />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
-      {/* Verification Tool */}
-      <BlockchainVerifier initialEventUuid={selectedUuid} />
+      {activeTab === 'verify' && (
+        <div className="space-y-6">
+          <BlockchainVerifier initialEventUuid={selectedUuid} />
+          <TamperDemoCard records={records} onTampered={(uuid) => setSelectedUuid(uuid)} />
+        </div>
+      )}
 
-      {/* Database Tampering Simulation Sandbox */}
-      <TamperDemoCard records={records} onTampered={(uuid) => setSelectedUuid(uuid)} />
+      {activeTab === 'merkle' && (
+        <MerkleProofPanel records={records} selectedEventUuid={selectedUuid} />
+      )}
 
-      {/* On-Chain Explorer Table */}
-      <BlockExplorerTable records={records} onSelectEvent={(uuid) => setSelectedUuid(uuid)} />
+      {activeTab === 'explorer' && (
+        <BlockExplorerTable records={records} onSelectEvent={handleSelectEvent} />
+      )}
+
+      {activeTab === 'credentials' && (
+        <CandidateCredentialsTable onVerifyOnChain={handleSelectEvent} />
+      )}
     </div>
   );
 };

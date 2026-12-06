@@ -4,8 +4,9 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
-from app.models import User, BehaviorProfile, Examination, QuestionPaper, ActivityEvent, SecurityIncident
+from app.models import User, BehaviorProfile, Examination, QuestionPaper, ActivityEvent, SecurityIncident, Question, ExamSubmission
 from app.services.activity_service import ActivityService
+from app.services.blockchain_service import BlockchainService
 from app.blockchain.web3_client import blockchain_client
 from app.core.security import get_password_hash
 import logging
@@ -327,6 +328,231 @@ class SimulatorService:
                 )
                 db.add(qp)
                 created_exams.append(exam)
+
+        db.commit()
+
+        # 3. Seed Questions for Examinations if empty
+        questions_dataset = {
+            "EXAM-2026-CS401": [
+                {
+                    "text": "Which consensus mechanism provides deterministic finality without the possibility of blockchain reorganization forks?",
+                    "options": [
+                        "Proof of Work (Nakamoto Consensus)",
+                        "PBFT (Practical Byzantine Fault Tolerance)",
+                        "Proof of Stake (Nakamoto Fork Choice)",
+                        "Proof of Capacity"
+                    ],
+                    "correct": "PBFT (Practical Byzantine Fault Tolerance)",
+                    "marks": 25,
+                    "difficulty": "HARD"
+                },
+                {
+                    "text": "In Ethereum EVM execution, what happens when a smart contract call exhausts all allocated gas units?",
+                    "options": [
+                        "State changes persist but code stops",
+                        "Transaction reverts all state modifications and consumes gas",
+                        "Transaction pauses until more gas is sent",
+                        "Code switches to CPU fallback mode"
+                    ],
+                    "correct": "Transaction reverts all state modifications and consumes gas",
+                    "marks": 25,
+                    "difficulty": "MEDIUM"
+                },
+                {
+                    "text": "What cryptographic data structure enables efficient, logarithmic proof of inclusion for transactions in a block header?",
+                    "options": [
+                        "Merkle Tree (Merkle Patricia Trie)",
+                        "Skip List",
+                        "Bloom Filter",
+                        "B+ Tree"
+                    ],
+                    "correct": "Merkle Tree (Merkle Patricia Trie)",
+                    "marks": 25,
+                    "difficulty": "MEDIUM"
+                },
+                {
+                    "text": "What cryptographic property ensures that modifying a single bit in an examination paper completely alters its SHA-256 hash?",
+                    "options": [
+                        "Avalanche Effect (Strict Avalanche Criterion)",
+                        "Diffie-Hellman Key Exchange",
+                        "Homomorphic Encryption",
+                        "Shamir Secret Sharing"
+                    ],
+                    "correct": "Avalanche Effect (Strict Avalanche Criterion)",
+                    "marks": 25,
+                    "difficulty": "EASY"
+                }
+            ],
+            "EXAM-2026-CY502": [
+                {
+                    "text": "Under the MITRE ATT&CK enterprise matrix, which technique identifier specifies 'Exfiltration Over Web Service'?",
+                    "options": [
+                        "T1078 (Valid Accounts)",
+                        "T1567 (Exfiltration Over Web Service)",
+                        "T1068 (Privilege Escalation)",
+                        "T1110 (Brute Force)"
+                    ],
+                    "correct": "T1567 (Exfiltration Over Web Service)",
+                    "marks": 25,
+                    "difficulty": "MEDIUM"
+                },
+                {
+                    "text": "Which symmetric encryption mode provides both confidentiality and built-in cryptographic authentication tag verification?",
+                    "options": [
+                        "AES-ECB",
+                        "AES-CBC",
+                        "AES-GCM (Galois/Counter Mode)",
+                        "Triple DES"
+                    ],
+                    "correct": "AES-GCM (Galois/Counter Mode)",
+                    "marks": 25,
+                    "difficulty": "HARD"
+                },
+                {
+                    "text": "In zero-knowledge proofs, what property ensures that an honest verifier is convinced if the statement is true?",
+                    "options": [
+                        "Completeness",
+                        "Soundness",
+                        "Non-malleability",
+                        "Zero-Knowledge Privacy"
+                    ],
+                    "correct": "Completeness",
+                    "marks": 25,
+                    "difficulty": "HARD"
+                },
+                {
+                    "text": "What is the primary mitigation against Timing Attack side-channels in cryptographic hash signature comparisons?",
+                    "options": [
+                        "Multi-threading",
+                        "Constant-Time Comparison functions",
+                        "Dynamic Salting",
+                        "Cache Invalidation"
+                    ],
+                    "correct": "Constant-Time Comparison functions",
+                    "marks": 25,
+                    "difficulty": "MEDIUM"
+                }
+            ],
+            "EXAM-2026-AI301": [
+                {
+                    "text": "In the Isolation Forest algorithm, why are anomalous data points isolated closer to the root of randomized decision trees?",
+                    "options": [
+                        "Anomalies have high cluster density",
+                        "Anomalies require fewer random attribute splits due to sparse distribution",
+                        "Anomalies share identical covariance matrices",
+                        "Anomalies always have higher gradient vectors"
+                    ],
+                    "correct": "Anomalies require fewer random attribute splits due to sparse distribution",
+                    "marks": 20,
+                    "difficulty": "MEDIUM"
+                },
+                {
+                    "text": "Which loss function is specifically tailored for classification with extreme class imbalance by down-weighting easy examples?",
+                    "options": [
+                        "Focal Loss",
+                        "Mean Squared Error",
+                        "Categorical Cross-Entropy",
+                        "Huber Loss"
+                    ],
+                    "correct": "Focal Loss",
+                    "marks": 20,
+                    "difficulty": "HARD"
+                },
+                {
+                    "text": "In Transformer neural architectures, what computational complexity does standard scaled dot-product attention exhibit with sequence length N?",
+                    "options": [
+                        "O(N)",
+                        "O(N log N)",
+                        "O(N^2)",
+                        "O(1)"
+                    ],
+                    "correct": "O(N^2)",
+                    "marks": 20,
+                    "difficulty": "MEDIUM"
+                },
+                {
+                    "text": "What regularization technique prevents neural networks from co-adapting features by randomly zeroing activations during training?",
+                    "options": [
+                        "Dropout",
+                        "Batch Normalization",
+                        "Gradient Clipping",
+                        "L2 Weight Decay"
+                    ],
+                    "correct": "Dropout",
+                    "marks": 20,
+                    "difficulty": "EASY"
+                }
+            ]
+        }
+
+        for exam_code, q_list in questions_dataset.items():
+            exam_obj = db.query(Examination).filter(Examination.exam_code == exam_code).first()
+            if exam_obj:
+                existing_q_count = db.query(Question).filter(Question.exam_id == exam_obj.id).count()
+                if existing_q_count == 0:
+                    for item in q_list:
+                        db.add(Question(
+                            exam_id=exam_obj.id,
+                            question_text=item["text"],
+                            question_type="MCQ",
+                            options_json=json.dumps(item["options"]),
+                            correct_answer=item["correct"],
+                            marks=item["marks"],
+                            difficulty=item["difficulty"]
+                        ))
+                    db.flush()
+
+        # 4. Seed an initial verified candidate submission if none exist
+        sub_count = db.query(ExamSubmission).count()
+        if sub_count == 0:
+            cs_exam = db.query(Examination).filter(Examination.exam_code == "EXAM-2026-CS401").first()
+            alice = db.query(User).filter(User.email == "candidate.01@examsentinel.edu").first()
+            if cs_exam and alice:
+                sub_uuid = f"SUB-{uuid.uuid4().hex[:12].upper()}"
+                cert_uuid = f"CERT-2026-ALICE-CS401"
+                answers = {
+                    "q1": "PBFT (Practical Byzantine Fault Tolerance)",
+                    "q2": "Transaction reverts all state modifications and consumes gas",
+                    "q3": "Merkle Tree (Merkle Patricia Trie)",
+                    "q4": "Avalanche Effect (Strict Avalanche Criterion)"
+                }
+                answers_json = json.dumps(answers, sort_keys=True)
+                sub_hash = BlockchainService.compute_submission_hash(
+                    submission_uuid=sub_uuid,
+                    candidate_email=alice.email,
+                    exam_code=cs_exam.exam_code,
+                    score=100.0,
+                    grade="A+",
+                    answers_json=answers_json
+                )
+                b_rec = BlockchainService.anchor_generic_event(
+                    db=db,
+                    event_uuid=sub_uuid,
+                    event_type="CANDIDATE_EXAM_SUBMISSION",
+                    user_id=alice.id,
+                    record_hash=sub_hash,
+                    metadata_uri=f"ipfs://certificates/{cert_uuid}"
+                )
+                submission = ExamSubmission(
+                    submission_uuid=sub_uuid,
+                    exam_id=cs_exam.id,
+                    candidate_id=alice.id,
+                    answers_json=answers_json,
+                    score=100.0,
+                    total_marks=100.0,
+                    percentage=100.0,
+                    grade="A+",
+                    passed=True,
+                    tab_switches=0,
+                    submission_hash=sub_hash,
+                    is_blockchain_anchored=True,
+                    blockchain_tx_hash=b_rec.transaction_hash,
+                    blockchain_block_number=b_rec.block_number,
+                    certificate_uuid=cert_uuid,
+                    created_at=datetime.now(timezone.utc)
+                )
+                db.add(submission)
+                db.flush()
 
         db.commit()
 
