@@ -144,6 +144,25 @@ def test_download_limit_and_encrypted_file_upload(client):
         # VIEW still works when download limit is reached
         assert client.post(f"/api/v1/exams/papers/access/{paper_id}?action=VIEW", headers=qp_hdr).status_code == 200
 
+        # QP Manager CANNOT raise own download limit; Super Admin CAN with audit trail
+        assert (
+            client.patch(
+                f"/api/v1/exams/papers/{paper_id}/download-limit",
+                headers=qp_hdr,
+                json={"max_allowed_downloads": 5, "reason": "self-bump"},
+            ).status_code
+            == 403
+        )
+        sa_hdr = _login(client, "superadmin@examsentinel.edu")
+        bump = client.patch(
+            f"/api/v1/exams/papers/{paper_id}/download-limit",
+            headers=sa_hdr,
+            json={"max_allowed_downloads": 2, "reset_count": False, "reason": "Approved replacement download"},
+        )
+        assert bump.status_code == 200
+        assert bump.json()["max_allowed_downloads"] == 2
+        assert client.get(f"/api/v1/exams/papers/{paper_id}/download-file", headers=qp_hdr).status_code == 200
+
         # Sealing prevents deletion
         assert client.post(f"/api/v1/exams/papers/{paper_id}/seal", headers=qp_hdr).status_code == 200
         assert client.delete(f"/api/v1/exams/papers/{paper_id}", headers=qp_hdr).status_code == 400

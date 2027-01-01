@@ -60,6 +60,12 @@ class AssignCandidatesRequest(BaseModel):
     user_ids: List[str]
 
 
+class DownloadQuotaUpdate(BaseModel):
+    max_allowed_downloads: Optional[int] = None
+    reset_count: bool = False
+    reason: str = ""
+
+
 def _is_candidate_assigned(db: Session, user_id: str, exam_id: str) -> bool:
     return (
         db.query(Candidate)
@@ -631,6 +637,54 @@ def delete_draft_question_paper(
     db.delete(qp)
     db.commit()
     return {"success": True, "deleted_paper_code": paper_code}
+
+
+@router.patch("/papers/{paper_id}/download-limit", response_model=QuestionPaperOut)
+async def update_paper_download_limit(
+    paper_id: str,
+    data: DownloadQuotaUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Super Admin")),
+):
+    """Super Admin only: raise max_allowed_downloads and/or reset download_count with full audit trail."""
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question Paper not found")
+
+    if data.max_allowed_downloads is None and not data.reset_count:
+        raise HTTPException(status_code=400, detail="Provide a new max_allowed_downloads or set reset_count=true.")
+
+    old_count = qp.download_count
+    old_max = qp.max_allowed_downloads
+
+    if data.max_allowed_downloads is not None:
+        if data.max_allowed_downloads < 1 or data.max_allowed_downloads > 50:
+            raise HTTPException(status_code=400, detail="max_allowed_downloads must be between 1 and 50.")
+        qp.max_allowed_downloads = data.max_allowed_downloads
+    if data.reset_count:
+        qp.download_count = 0
+
+    db.commit()
+    db.refresh(qp)
+
+    await ActivityService.log_and_process_activity(
+        db=db,
+        user_id=current_user.id,
+        event_type="PERMISSION_MODIFICATION",
+        resource_type="QUESTION_PAPER",
+        resource_id=qp.paper_code,
+        payload={
+            "action": "DOWNLOAD_QUOTA_UPDATED",
+            "paper_code": qp.paper_code,
+            "old_download_count": old_count,
+            "new_download_count": qp.download_count,
+            "old_max_allowed_downloads": old_max,
+            "new_max_allowed_downloads": qp.max_allowed_downloads,
+            "reason": data.reason.strip() or "No reason provided",
+            "updated_by": current_user.email,
+        },
+    )
+    return qp
 
 
 @router.post("/papers/{paper_id}/upload-file")

@@ -26,6 +26,7 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
   const { user } = useAuth();
   const role = user?.role || 'Candidate';
   const canManagePapers = role === 'Super Admin' || role === 'Question Paper Manager';
+  const isSuperAdmin = role === 'Super Admin';
   const canViewHistory =
     role === 'Super Admin' || role === 'Question Paper Manager' || role === 'Security Analyst';
 
@@ -72,6 +73,13 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
     difficulty: 'MEDIUM',
   });
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Super Admin download quota override modal
+  const [quotaPaper, setQuotaPaper] = useState<QuestionPaper | null>(null);
+  const [quotaMax, setQuotaMax] = useState(3);
+  const [quotaReset, setQuotaReset] = useState(false);
+  const [quotaReason, setQuotaReason] = useState('');
+  const [savingQuota, setSavingQuota] = useState(false);
 
   const [exams, setExams] = useState<Examination[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -432,6 +440,39 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
     return parts.length > 1 ? parts[1] : 'encrypted-paper';
   };
 
+  const openQuotaModal = (qp: QuestionPaper) => {
+    setQuotaPaper(qp);
+    setQuotaMax(Math.max(qp.max_allowed_downloads, qp.download_count + 1));
+    setQuotaReset(false);
+    setQuotaReason('');
+  };
+
+  const handleSaveQuota = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quotaPaper) return;
+    setSavingQuota(true);
+    try {
+      const updated = await api.updatePaperDownloadLimit(quotaPaper.id, {
+        max_allowed_downloads: Number(quotaMax),
+        reset_count: quotaReset,
+        reason: quotaReason.trim(),
+      });
+      setAccessResult({
+        success: true,
+        message: `Updated quota for ${updated.paper_code}: ${updated.download_count} / ${updated.max_allowed_downloads} max. Audited to ledger.`,
+      });
+      setQuotaPaper(null);
+      onPaperAccessed();
+    } catch (err: any) {
+      setAccessResult({
+        success: false,
+        message: err?.response?.data?.detail || 'Failed to update download limit.',
+      });
+    } finally {
+      setSavingQuota(false);
+    }
+  };
+
   const openHistory = async (paper: QuestionPaper) => {
     setHistoryPaper(paper);
     setHistoryLoading(true);
@@ -577,6 +618,19 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                       <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-rose-950/80 text-rose-300 border border-rose-700/60">
                         LIMIT REACHED
                       </span>
+                    )}
+                    {isSuperAdmin && (
+                      <button
+                        onClick={() => openQuotaModal(qp)}
+                        className={`text-[9.5px] px-1.5 py-0.5 rounded border font-semibold ${
+                          limitReached
+                            ? 'bg-amber-600/25 text-amber-200 border-amber-500/60 hover:bg-amber-600/40'
+                            : 'bg-slate-800 text-slate-300 border-slate-600 hover:bg-slate-700'
+                        }`}
+                        title="Super Admin: adjust or reset download quota"
+                      >
+                        Adjust Limit
+                      </button>
                     )}
                   </div>
                   {uploadedName && (
@@ -1069,6 +1123,74 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {quotaPaper && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-md border border-amber-500/40 p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-white">Adjust Download Limit (Super Admin)</h3>
+                <p className="text-[11px] font-mono text-amber-300">
+                  {quotaPaper.paper_code} · Current: {quotaPaper.download_count} / {quotaPaper.max_allowed_downloads}
+                </p>
+              </div>
+              <button onClick={() => setQuotaPaper(null)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveQuota} className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">New Max Allowed Downloads (1–50)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  required
+                  value={quotaMax}
+                  onChange={(e) => setQuotaMax(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={quotaReset}
+                  onChange={(e) => setQuotaReset(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-900"
+                />
+                <span>Reset current download count to 0</span>
+              </label>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Reason (logged to audit ledger)</label>
+                <textarea
+                  required
+                  rows={2}
+                  placeholder="e.g. Approved 1 extra download after manager laptop crash."
+                  value={quotaReason}
+                  onChange={(e) => setQuotaReason(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setQuotaPaper(null)}
+                  className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingQuota}
+                  className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {savingQuota ? 'Updating…' : 'Save Quota'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -256,6 +256,13 @@ export const api = {
     const res = await apiClient.delete(`/exams/papers/${paperId}`);
     return res.data;
   },
+  updatePaperDownloadLimit: async (
+    paperId: string,
+    data: { max_allowed_downloads?: number; reset_count?: boolean; reason: string }
+  ): Promise<QuestionPaper> => {
+    const res = await apiClient.patch(`/exams/papers/${paperId}/download-limit`, data);
+    return res.data;
+  },
   uploadQuestionPaperFile: async (paperId: string, file: File) => {
     const formData = new FormData();
     formData.append('file', file);
