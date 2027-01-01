@@ -116,7 +116,7 @@ export const api = {
 
   // Activities & Monitoring
   getActivities: async (params?: { user_id?: string; severity?: string; event_type?: string; limit?: number }): Promise<ActivityEvent[]> => {
-    const res = await apiClient.get('/activities', { params });
+    const res = await apiClient.get('/activities/', { params });
     return res.data;
   },
   ingestActivity: async (data: any) => {
@@ -130,7 +130,7 @@ export const api = {
 
   // Incidents & Alerts
   getIncidents: async (params?: { status?: string; severity?: string }): Promise<SecurityIncident[]> => {
-    const res = await apiClient.get('/incidents', { params });
+    const res = await apiClient.get('/incidents/', { params });
     return res.data;
   },
   getIncidentDetail: async (incidentId: string): Promise<SecurityIncident> => {
@@ -188,7 +188,7 @@ export const api = {
 
   // Exams & Question Papers
   getExams: async (): Promise<Examination[]> => {
-    const res = await apiClient.get('/exams');
+    const res = await apiClient.get('/exams/');
     return res.data;
   },
   getExamDetail: async (examId: string) => {

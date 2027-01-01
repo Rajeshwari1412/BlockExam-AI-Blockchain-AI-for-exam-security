@@ -63,7 +63,12 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
           exam_id: prev.exam_id || list[0].id,
         }));
       }
-    }).catch(() => {});
+    }).catch((err) => {
+      setAccessResult({
+        success: false,
+        message: err?.response?.data?.detail || 'Failed to load examinations list for linking.',
+      });
+    });
   }, [canManagePapers]);
 
   const handleCreatePaper = async (e: React.FormEvent) => {
