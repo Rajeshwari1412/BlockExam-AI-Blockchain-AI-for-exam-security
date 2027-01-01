@@ -89,7 +89,8 @@ Instead of relying on a single rule check or a black-box ML score, ExamSentinel 
 | **ML Threat Intelligence, XAI & Evaluation** | Dedicated page connected to `/api/v1/ml/status`, `/retrain`, `/predict`, and independent synthetic evaluation metrics (`evaluate_model.py` + `model_registry.py`), with 10-feature interactive sliders, presets, and a Recharts feature-contribution breakdown. |
 | **Real-Time WebSocket Alerts** | Streams live alerts (`ws://localhost:8000/api/v1/ws`) to the SOC dashboard banner when risk exceeds the configured threshold (`AUTO_ALERT_THRESHOLD=65`). |
 | **Blockchain Audit Ledger & Merkle Proofs** | Dedicated Explorer, SHA-256 Verifier (distinct `NOT_ANCHORED` vs `TAMPER_DETECTED` feedback), Merkle Proof panel, and clearly labeled Tamper Sandbox (`EVT-*` activity records with inline error feedback) backed by `AuditLedger.sol` (with local mock fallback and live RPC health reporting). |
-| **Role-Separated Exam & Proctoring Workflow** | Question Paper Managers create/edit/delete questions & drafts, upload Fernet AES encrypted `.pdf`/`.docx`/`.txt` files, download watermarked `.txt` or decrypted originals, seal hashes, and audit access history; hard `max_allowed_downloads` enforcement (`403` + `BULK_DOWNLOAD` log) with audited **Super Admin** quota override; Exam Admins schedule exams and assign candidates; Candidates see only assigned exams and their own certificates; Invigilators monitor and act on persisted `ExamSession` proctoring records (`WARN`, `CLEAR`, `TERMINATE`). |
+| **Role-Separated Exam & Proctoring Workflow** | Question Paper Managers create/edit/delete questions & drafts, upload Fernet AES encrypted `.pdf`/`.docx`/`.txt` files, download watermarked `.txt` or decrypted originals, seal hashes, and audit access history; **Exam Admins** schedule metadata-only exams with start/end date-time pickers, edit schedules, assign/unassign candidates, and see Vault **metadata only** (question contents strictly restricted to QP Manager & Super Admin); **Invigilators** and **Exam Admins** oversee live sessions with **`Clear Flag`**, **`Issue Warning`**, and **`Terminate`**. |
+| **Multi-Signal Autonomous AI Proctoring** | Detects 8 real browser & server signals (`TAB_SWITCH`, `WINDOW_BLUR`, `COPY_PASTE_ATTEMPT`, `FULLSCREEN_EXIT`, `DEVTOOLS_SHORTCUT`, `IP_CHANGE`, `DEVICE_CHANGE`, `ABNORMAL_PACE`). The agent automatically flags (`≥40`) or terminates/locks (`≥85`) sessions with WebSocket alerts and blockchain audit entries, while terminated candidates can submit a logged `PROCTOR_APPEAL` for human-in-the-loop review. |
 | **Guided 7-Step Threat Simulator** | Interactive demonstration with Start, Pause, Resume, Next Step, and Reset controls replaying a realistic insider threat sequence against the live backend pipeline. |
 | **Optional LLM Forensic Copilot** | Supports Gemini (`gemini-2.5-flash` by default) or any OpenAI-compatible endpoint in `InvestigationAgent`, with automatic fallback to deterministic logic if no API key is configured. |
 
@@ -197,7 +198,7 @@ BlockExam-AI-Blockchain-AI-for-exam-security/
 │   │   ├── models/                 # SQLAlchemy ORM models (including RefreshToken, LoginHistory, ExamSession)
 │   │   ├── schemas/                # Pydantic v2 request/response schemas
 │   │   └── services/               # activity, blockchain, incident, and simulator services
-│   └── tests/                      # 30 pytest tests (agents, auth, exams, vault, ML, Merkle/MFA/AI, RBAC, security, Phase C)
+│   └── tests/                      # 31 pytest tests (agents, auth, exams, vault, auto-proctoring, ML, Merkle/MFA/AI, RBAC, security, Phase C)
 ├── blockchain/
 │   ├── hardhat.config.js
 │   ├── package.json
@@ -321,7 +322,7 @@ The backend seeds sample accounts for all six roles (with quick switching in the
 |---|---|---|---|
 | **Super Admin** | `superadmin@examsentinel.edu` | `Sentinel@2026` | Full system access across all exams, papers, users, proctoring, and security modules |
 | **Security Analyst** | `analyst@examsentinel.edu` | `Sentinel@2026` | SOC dashboard, incidents, ML/XAI, live proctoring, read-only paper vault & access history |
-| **Exam Admin** | `examadmin@examsentinel.edu` | `Sentinel@2026` | Create/schedule exams, assign candidates, view sessions, read-only vault (no download/seal) |
+| **Exam Admin** | `examadmin@examsentinel.edu` | `Sentinel@2026` | Schedule metadata-only exams (start/end time), edit schedules, assign/unassign candidates, oversee live sessions & certificates, Vault **metadata only** (403 on question contents, download, seal, or bundled exam creation) |
 | **Question Paper Manager** | `qp.manager@examsentinel.edu` | `Sentinel@2026` | Create/delete `DRAFT` papers, add/edit/delete questions, upload/download Fernet AES encrypted files, seal SHA-256 hashes on-chain, view access history (cannot raise own download limit or tamper logs) |
 | **Invigilator** | `invigilator.alpha@examsentinel.edu` | `Sentinel@2026` | Monitor live exam sessions, issue warnings/terminations, view submissions (no paper vault) |
 | **Candidate** | `candidate.01@examsentinel.edu` | `Sentinel@2026` | Assigned exams only (`CS401`, `CY502`), take exam, view own certificates (403 on vault/proctoring) |
@@ -334,6 +335,7 @@ The backend seeds sample accounts for all six roles (with quick switching in the
 - **ML Baseline, Registry & Evaluation (`backend/app/ml/`):** Because real confidential exam intrusion logs are unavailable for student projects, the detector trains a singleton `IsolationForest` on 5,000 synthetic normal activity rows across 10 features (and saves it with `joblib` via `model_registry.py`). `evaluate_model.py` runs an independent synthetic labelled evaluation set (separate seed, precision/recall/F1/ROC-AUC/confusion matrix).
 - **Auth Lifecycle & Migrations (`auth.py`, `rate_limiter.py`, `alembic/`):** Uses short-lived JWT access tokens paired with hashed refresh tokens that rotate on each use and revoke all active sessions if reuse is detected. Failed logins are tracked in `LoginHistory` and throttled by a thread-safe sliding-window rate limiter (`429`). Alembic (`0001_baseline_schema.py`) manages baseline schema creation for fresh databases.
 - **Dashboard & Proctor Persistence (`dashboard.py`, `exams.py`):** Risk radar dimensions are aggregated directly from SQL (`func.avg(RiskScore.*)`), blockchain status reflects real `blockchain_client.is_connected` checks (`CONNECTED_RPC` / `MOCK_LEDGER_FALLBACK`), and proctor actions (`WARN`, `CLEAR`, `TERMINATE`) mutate persisted `ExamSession` rows and emit audited activity events.
+- **Multi-Signal Autonomous Proctoring (`exams.py`, `CandidateExamTerminal.tsx`, `LiveProctoringGrid.tsx`):** Tracks weighted browser signals (`TAB_SWITCH`, `WINDOW_BLUR`, `COPY_PASTE_ATTEMPT`, `FULLSCREEN_EXIT`, `DEVTOOLS_SHORTCUT`) and server-side checks (`IP_CHANGE`, `DEVICE_CHANGE`, `ABNORMAL_PACE`) via `POST /api/v1/exams/{exam_id}/proctor-event`. Pre-seeded `TERMINAL-LAB-*` sessions bind the candidate's real browser IP/device on first live event to prevent false termination. Crossed thresholds trigger `AUTO_PROCTOR_WARN` (`≥40`) or `AUTO_PROCTOR_TERMINATE` (`≥85`, locks submission with `403`). Candidates can submit a `PROCTOR_APPEAL` for human review, and `Exam Admin` / `Invigilator` can `CLEAR` false alarms without erasing audit history.
 - **Encrypted Question Paper Vault (`vault_crypto.py`, `exams.py`):** Uploaded `.pdf`, `.docx`, or `.txt` files (max 10 MB) are validated, encrypted at rest using Fernet (AES-128-CBC + HMAC-SHA256) under gitignored `backend/uploads/papers/`, hashed with SHA-256, and anchored on the ledger as `QUESTION_PAPER_FILE_UPLOADED`. Downloads enforce `COMPROMISED_LOCK` and `max_allowed_downloads` (`403` + `BULK_DOWNLOAD` log), stream with `X-Content-Type-Options: nosniff` and `X-Watermark-Tag`, and can only be overridden by `Super Admin` via `PATCH /api/v1/exams/papers/{id}/download-limit` (logged as `PERMISSION_MODIFICATION`).
 - **Behavioral Cold-Start Dampening (`behavioral_analysis_agent.py`):** Accounts with limited historical activity are dampened instead of triggering false spikes from a single unusual action.
 - **Smart Contract (`blockchain/contracts/AuditLedger.sol`):**
@@ -353,18 +355,19 @@ The backend seeds sample accounts for all six roles (with quick switching in the
 cd backend
 python -m pytest tests -v
 ```
-Current test suite covers **30 tests** across:
+Current test suite covers **31 tests** across:
 - `test_agents.py` — orchestrator pipeline, blockchain hashing & tamper detection
 - `test_auth.py` — password hashing, JWT generation, register/login flow
+- `test_auto_proctoring.py` — 8-signal weighted scoring, `AUTO_PROCTOR_WARN` → `DEVICE_CHANGE` + `DEVTOOLS_SHORTCUT` → `AUTO_PROCTOR_TERMINATE`, `403` submission lock, live violation chips, honest `NOT_CONNECTED` webcam status, and `CLEAR` reset
 - `test_exams_blockchain.py` — seeded exams/questions, submission anchoring & verification
 - `test_ml_anomaly.py` — feature extraction, Isolation Forest prediction, risk scorer & MITRE mapping
 - `test_new_technologies.py` — Merkle tree proofs & tamper rejection, batch anchoring, RFC 6238 TOTP, MFA lifecycle API, investigation agent endpoint
-- `test_rbac_exams.py` — server-side 6-role RBAC enforcement (Candidate blocked from vault/proctoring/unassigned exams, QP Manager sealing & history, Invigilator, Exam Admin, Analyst, Super Admin)
+- `test_rbac_exams.py` — server-side 6-role RBAC enforcement (strict Exam Admin schedule-only separation, metadata-only Vault for Exam Admin & Analyst, Candidate blocked from vault/proctoring/unassigned exams, QP Manager sealing & history)
 - `test_security_phase_ab.py` — unauthenticated request rejection across routers, privilege escalation & forged-event blocking, Super Admin self-suspension guard, `/auth/token` MFA handling, ML independent evaluation & dashboard SQL metrics, behavioral cold-start dampening
 - `test_phase_c.py` — refresh token rotation, reuse detection & logout revocation, `LoginHistory` scoping & `429` rate limiting, persisted `ExamSession` proctor actions (`WARN` / `CLEAR`)
 - `test_vault_complete.py` — full Question Paper Vault lifecycle (edit/delete questions, delete `DRAFT` vs protect sealed papers, Fernet encryption at rest check, invalid extension rejection, hard `max_allowed_downloads` `403` enforcement, and `Super Admin` quota override vs `QP Manager` `403`)
 
-*(Verified locally: `30 passed in 19.13s`, 0 warnings prior to the Super Admin quota override test; `test_vault_complete.py` re-verified `2 passed in 9.62s`. Also verified `python -m alembic upgrade head` against a fresh SQLite database.)*
+*(Verified locally: `31 passed in 24.87s`, 0 warnings prior to the placeholder-baseline fix; `test_auto_proctoring.py` re-verified `1 passed in 9.48s`. Also verified `python -m alembic upgrade head` against a fresh SQLite database.)*
 
 ### Frontend Production Build
 ```bash

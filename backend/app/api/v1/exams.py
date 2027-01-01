@@ -4,10 +4,11 @@ import uuid
 import json
 import hashlib
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.websocket_manager import ws_manager
 from app.core.vault_crypto import (
     delete_encrypted_file,
     load_and_decrypt,
@@ -64,6 +65,81 @@ class DownloadQuotaUpdate(BaseModel):
     max_allowed_downloads: Optional[int] = None
     reset_count: bool = False
     reason: str = ""
+
+
+class ProctorEventInput(BaseModel):
+    signal: str  # TAB_SWITCH, WINDOW_BLUR, COPY_PASTE_ATTEMPT, FULLSCREEN_EXIT, DEVTOOLS_SHORTCUT, IP_CHANGE, DEVICE_CHANGE, ABNORMAL_PACE
+    detail: Optional[str] = ""
+    device_fingerprint: Optional[str] = ""
+
+
+class ProctorAppealInput(BaseModel):
+    reason: str
+
+
+# Weighted multi-signal autonomous proctoring thresholds
+PROCTOR_SIGNAL_WEIGHTS: Dict[str, int] = {
+    "TAB_SWITCH": 15,
+    "WINDOW_BLUR": 15,
+    "COPY_PASTE_ATTEMPT": 20,
+    "FULLSCREEN_EXIT": 20,
+    "DEVTOOLS_SHORTCUT": 25,
+    "IP_CHANGE": 40,
+    "DEVICE_CHANGE": 40,
+    "ABNORMAL_PACE": 25,
+}
+AUTO_WARN_THRESHOLD = 40
+AUTO_TERMINATE_THRESHOLD = 85
+
+
+def _short_device_fp(raw_fp: str, user_agent: str) -> str:
+    if raw_fp and raw_fp.strip():
+        return raw_fp.strip()[:60]
+    ua = (user_agent or "BROWSER").strip()
+    digest = hashlib.sha256(ua.encode("utf-8")).hexdigest()[:8].upper()
+    return f"UA-{digest}"
+
+
+def _compute_session_proctor_summary(db: Session, sess: ExamSession) -> Dict[str, Any]:
+    """Computes live risk score and violation counts from ActivityEvent rows since last PROCTOR_CLEAR."""
+    events = (
+        db.query(ActivityEvent)
+        .filter(
+            ActivityEvent.resource_type == "EXAM_SESSION",
+            ActivityEvent.resource_id == sess.id,
+        )
+        .order_by(ActivityEvent.timestamp.asc())
+        .all()
+    )
+    last_clear_idx = -1
+    for idx, ev in enumerate(events):
+        if ev.event_type == "PROCTOR_CLEAR":
+            last_clear_idx = idx
+    active_events = events[last_clear_idx + 1:]
+
+    violations: Dict[str, int] = {}
+    score = 0
+    decision_source = "NONE"
+    for ev in active_events:
+        if ev.event_type in PROCTOR_SIGNAL_WEIGHTS:
+            violations[ev.event_type] = violations.get(ev.event_type, 0) + 1
+            score += PROCTOR_SIGNAL_WEIGHTS[ev.event_type]
+        elif ev.event_type in ("AUTO_PROCTOR_WARN", "AUTO_PROCTOR_TERMINATE"):
+            decision_source = "AUTO_AGENT"
+        elif ev.event_type in ("PROCTOR_WARN", "PROCTOR_TERMINATE"):
+            decision_source = "MANUAL_PROCTOR"
+
+    if sess.status == "TERMINATED":
+        score = max(score, 90)
+    elif sess.status == "FLAGGED":
+        score = max(score, AUTO_WARN_THRESHOLD)
+
+    return {
+        "risk_score": min(100, score),
+        "violations": violations,
+        "tab_switches": violations.get("TAB_SWITCH", 0),
+        "decision_source": decision_source,
+    }
 
 
 def _is_candidate_assigned(db: Session, user_id: str, exam_id: str) -> bool:
@@ -954,6 +1030,33 @@ async def submit_candidate_exam(
             detail="You are not assigned to submit responses for this examination.",
         )
 
+    # Reject submission if session was terminated by Auto-Proctor Agent or Invigilator
+    active_sess = (
+        db.query(ExamSession)
+        .filter(ExamSession.exam_id == exam.id, ExamSession.user_id == current_user.id)
+        .order_by(ExamSession.start_time.desc())
+        .first()
+    )
+    if active_sess and active_sess.status == "TERMINATED":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This examination session was TERMINATED by proctoring policy and cannot accept submissions.",
+        )
+    if active_sess and len(req.answers) >= 2 and active_sess.start_time:
+        st = active_sess.start_time
+        if st.tzinfo is None:
+            st = st.replace(tzinfo=timezone.utc)
+        elapsed_sec = (datetime.now(timezone.utc) - st).total_seconds()
+        if elapsed_sec < 10:
+            await ActivityService.log_and_process_activity(
+                db=db,
+                user_id=current_user.id,
+                event_type="ABNORMAL_PACE",
+                resource_type="EXAM_SESSION",
+                resource_id=active_sess.id,
+                payload={"elapsed_seconds": round(elapsed_sec, 1), "answer_count": len(req.answers)},
+            )
+
     questions = db.query(Question).filter(Question.exam_id == exam.id).all()
     if not questions:
         raise HTTPException(status_code=400, detail="Exam has no questions to evaluate")
@@ -1182,15 +1285,292 @@ def create_exam(
     return _serialize_exam(db, exam)
 
 
+@router.get("/{exam_id}/session-status")
+def get_candidate_session_status(
+    exam_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Candidate", "Super Admin")),
+):
+    """Returns or initializes the authenticated candidate's persisted ExamSession status."""
+    exam = db.query(Examination).filter((Examination.id == exam_id) | (Examination.exam_code == exam_id)).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+    if current_user.role == "Candidate" and not _is_candidate_assigned(db, current_user.id, exam.id):
+        raise HTTPException(status_code=403, detail="You are not assigned to this examination.")
+
+    sess = (
+        db.query(ExamSession)
+        .filter(ExamSession.exam_id == exam.id, ExamSession.user_id == current_user.id)
+        .order_by(ExamSession.start_time.desc())
+        .first()
+    )
+    if not sess:
+        client_ip = request.client.host if request.client else "127.0.0.1"
+        ua = request.headers.get("user-agent", "BROWSER")
+        sess = ExamSession(
+            exam_id=exam.id,
+            user_id=current_user.id,
+            ip_address=client_ip,
+            device_fingerprint=_short_device_fp("", ua),
+            status="ACTIVE",
+            anomaly_flag=False,
+        )
+        db.add(sess)
+        db.commit()
+        db.refresh(sess)
+
+    summary = _compute_session_proctor_summary(db, sess)
+    return {
+        "session_id": sess.id,
+        "exam_id": exam.id,
+        "session_status": sess.status,
+        "locked": sess.status == "TERMINATED",
+        **summary,
+    }
+
+
+@router.post("/{exam_id}/proctor-event")
+async def record_live_proctor_event(
+    exam_id: str,
+    data: ProctorEventInput,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Candidate", "Super Admin")),
+):
+    """
+    Records a real multi-signal proctoring event, performs server-side IP/device change
+    checks, runs the 7-agent pipeline, and automatically WARNS or TERMINATES the session
+    when weighted risk crosses policy thresholds.
+    """
+    exam = db.query(Examination).filter((Examination.id == exam_id) | (Examination.exam_code == exam_id)).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+    if current_user.role == "Candidate" and not _is_candidate_assigned(db, current_user.id, exam.id):
+        raise HTTPException(status_code=403, detail="You are not assigned to this examination.")
+
+    signal = data.signal.strip().upper()
+    if signal not in PROCTOR_SIGNAL_WEIGHTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported signal '{signal}'. Allowed: {', '.join(sorted(PROCTOR_SIGNAL_WEIGHTS.keys()))}",
+        )
+
+    client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
+        request.client.host if request.client else "127.0.0.1"
+    )
+    user_agent = request.headers.get("user-agent", "BROWSER")
+    device_fp = _short_device_fp(data.device_fingerprint or "", user_agent)
+
+    sess = (
+        db.query(ExamSession)
+        .filter(ExamSession.exam_id == exam.id, ExamSession.user_id == current_user.id)
+        .order_by(ExamSession.start_time.desc())
+        .first()
+    )
+    if not sess:
+        sess = ExamSession(
+            exam_id=exam.id,
+            user_id=current_user.id,
+            ip_address=client_ip,
+            device_fingerprint=device_fp,
+            status="ACTIVE",
+            anomaly_flag=False,
+        )
+        db.add(sess)
+        db.commit()
+        db.refresh(sess)
+
+    if sess.status == "TERMINATED":
+        summary = _compute_session_proctor_summary(db, sess)
+        return {
+            "session_id": sess.id,
+            "session_status": "TERMINATED",
+            "auto_action": "TERMINATE",
+            "locked": True,
+            "triggered_signals": [],
+            "message": "Session is already TERMINATED by proctoring policy.",
+            **summary,
+        }
+
+    triggered: List[str] = []
+    # If this session was pre-seeded with a placeholder lab terminal/IP, bind the
+    # student's real browser identity on first live event instead of falsely adding +80 risk.
+    is_seeded_placeholder = (sess.device_fingerprint or "").startswith("TERMINAL-LAB-")
+    if is_seeded_placeholder:
+        sess.ip_address = client_ip
+        sess.device_fingerprint = device_fp
+        db.commit()
+    else:
+        # Server-side identity checks (mid-exam IP or device switch)
+        if sess.ip_address and client_ip and client_ip != sess.ip_address:
+            triggered.append("IP_CHANGE")
+            await ActivityService.log_and_process_activity(
+                db=db,
+                user_id=current_user.id,
+                event_type="IP_CHANGE",
+                resource_type="EXAM_SESSION",
+                resource_id=sess.id,
+                ip_address=client_ip,
+                device_fingerprint=device_fp,
+                user_agent=user_agent,
+                payload={"old_ip": sess.ip_address, "new_ip": client_ip, "exam_code": exam.exam_code},
+            )
+            sess.ip_address = client_ip
+            db.commit()
+
+        if sess.device_fingerprint and device_fp and device_fp != sess.device_fingerprint:
+            triggered.append("DEVICE_CHANGE")
+            await ActivityService.log_and_process_activity(
+                db=db,
+                user_id=current_user.id,
+                event_type="DEVICE_CHANGE",
+                resource_type="EXAM_SESSION",
+                resource_id=sess.id,
+                ip_address=client_ip,
+                device_fingerprint=device_fp,
+                user_agent=user_agent,
+                payload={"old_device": sess.device_fingerprint, "new_device": device_fp, "exam_code": exam.exam_code},
+            )
+            sess.device_fingerprint = device_fp
+            db.commit()
+
+    if signal not in ("IP_CHANGE", "DEVICE_CHANGE") or signal not in triggered:
+        triggered.append(signal)
+        await ActivityService.log_and_process_activity(
+            db=db,
+            user_id=current_user.id,
+            event_type=signal,
+            resource_type="EXAM_SESSION",
+            resource_id=sess.id,
+            ip_address=client_ip,
+            device_fingerprint=device_fp,
+            user_agent=user_agent,
+            payload={"detail": data.detail or signal, "weight": PROCTOR_SIGNAL_WEIGHTS[signal], "exam_code": exam.exam_code},
+        )
+
+    summary = _compute_session_proctor_summary(db, sess)
+    risk_score = summary["risk_score"]
+    auto_action = "NONE"
+    message = f"Signal {signal} recorded (risk {risk_score}/100)."
+
+    if risk_score >= AUTO_TERMINATE_THRESHOLD and sess.status != "TERMINATED":
+        sess.status = "TERMINATED"
+        sess.anomaly_flag = True
+        sess.end_time = datetime.now(timezone.utc)
+        db.commit()
+        auto_action = "TERMINATE"
+        message = f"AUTO-TERMINATED by ExamSentinel Agent (risk {risk_score}/100 exceeded {AUTO_TERMINATE_THRESHOLD})."
+        await ActivityService.log_and_process_activity(
+            db=db,
+            user_id=current_user.id,
+            event_type="AUTO_PROCTOR_TERMINATE",
+            resource_type="EXAM_SESSION",
+            resource_id=sess.id,
+            ip_address=client_ip,
+            device_fingerprint=device_fp,
+            user_agent=user_agent,
+            payload={"risk_score": risk_score, "violations": summary["violations"], "exam_code": exam.exam_code},
+        )
+        await ws_manager.broadcast("SECURITY_ALERT", {
+            "severity": "CRITICAL",
+            "title": f"AUTO-TERMINATED: {current_user.full_name} ({exam.exam_code})",
+            "message": message,
+            "session_id": sess.id,
+        })
+    elif risk_score >= AUTO_WARN_THRESHOLD and sess.status == "ACTIVE":
+        sess.status = "FLAGGED"
+        sess.anomaly_flag = True
+        db.commit()
+        auto_action = "WARN"
+        message = f"AUTO-FLAGGED by ExamSentinel Agent (risk {risk_score}/100 reached {AUTO_WARN_THRESHOLD})."
+        await ActivityService.log_and_process_activity(
+            db=db,
+            user_id=current_user.id,
+            event_type="AUTO_PROCTOR_WARN",
+            resource_type="EXAM_SESSION",
+            resource_id=sess.id,
+            ip_address=client_ip,
+            device_fingerprint=device_fp,
+            user_agent=user_agent,
+            payload={"risk_score": risk_score, "violations": summary["violations"], "exam_code": exam.exam_code},
+        )
+        await ws_manager.broadcast("SECURITY_ALERT", {
+            "severity": "HIGH",
+            "title": f"AUTO-FLAGGED: {current_user.full_name} ({exam.exam_code})",
+            "message": message,
+            "session_id": sess.id,
+        })
+
+    summary = _compute_session_proctor_summary(db, sess)
+    return {
+        "session_id": sess.id,
+        "session_status": sess.status,
+        "auto_action": auto_action,
+        "locked": sess.status == "TERMINATED",
+        "triggered_signals": triggered,
+        "message": message,
+        **summary,
+    }
+
+
+@router.post("/{exam_id}/proctor-appeal")
+async def submit_proctor_appeal(
+    exam_id: str,
+    data: ProctorAppealInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Candidate", "Super Admin")),
+):
+    """Lets a flagged/terminated candidate explain a valid reason (power loss, Wi-Fi drop, OS popup) for admin review."""
+    reason = data.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=400, detail="Please provide a brief explanation (at least 5 characters).")
+    exam = db.query(Examination).filter((Examination.id == exam_id) | (Examination.exam_code == exam_id)).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+    sess = (
+        db.query(ExamSession)
+        .filter(ExamSession.exam_id == exam.id, ExamSession.user_id == current_user.id)
+        .order_by(ExamSession.start_time.desc())
+        .first()
+    )
+    if not sess:
+        raise HTTPException(status_code=404, detail="No exam session found to appeal.")
+
+    await ActivityService.log_and_process_activity(
+        db=db,
+        user_id=current_user.id,
+        event_type="PROCTOR_APPEAL",
+        resource_type="EXAM_SESSION",
+        resource_id=sess.id,
+        payload={
+            "exam_code": exam.exam_code,
+            "candidate_email": current_user.email,
+            "session_status": sess.status,
+            "reason": reason,
+        },
+    )
+    await ws_manager.broadcast("SECURITY_ALERT", {
+        "severity": "MEDIUM",
+        "title": f"REINSTATEMENT APPEAL: {current_user.full_name} ({exam.exam_code})",
+        "message": reason,
+        "session_id": sess.id,
+    })
+    return {
+        "success": True,
+        "session_id": sess.id,
+        "message": "Your explanation has been logged for Exam Admin / Invigilator review.",
+    }
+
+
 @router.get("/sessions/live")
 def get_live_exam_sessions(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*PROCTORS)),
 ):
     """
-    Returns persisted ExamSession rows from the database.
-    If no sessions exist yet, seeds real initial ExamSession records for
-    assigned Candidate rows so proctoring operates on persisted state.
+    Returns persisted ExamSession rows with real multi-signal risk scores,
+    violation breakdowns, and autonomous-agent vs manual decision source.
     """
     sessions_db = db.query(ExamSession).order_by(ExamSession.start_time.desc()).all()
     if not sessions_db:
@@ -1218,14 +1598,14 @@ def get_live_exam_sessions(
             .order_by(ExamSubmission.created_at.desc())
             .first()
         )
-        tab_switches = sub.tab_switches if sub else 0
+        summary = _compute_session_proctor_summary(db, s)
+        tab_switches = max(summary["tab_switches"], sub.tab_switches if sub else 0)
         ui_status = (
             "TERMINATED" if s.status == "TERMINATED"
             else "FLAGGED_ANOMALY" if s.anomaly_flag or s.status == "FLAGGED"
             else "COMPLETED" if s.status == "COMPLETED"
             else "ACTIVE_CLEAN"
         )
-        risk_score = 85 if ui_status == "FLAGGED_ANOMALY" else (90 if ui_status == "TERMINATED" else (min(70, tab_switches * 15) if tab_switches else 12))
         out.append({
             "session_id": s.id,
             "candidate_id": s.user_id,
@@ -1236,8 +1616,10 @@ def get_live_exam_sessions(
             "ip_address": s.ip_address,
             "device_fingerprint": s.device_fingerprint or "BROWSER",
             "status": ui_status,
-            "risk_score": risk_score,
-            "webcam_status": "ONLINE_VERIFIED" if s.status == "ACTIVE" else "OFFLINE",
+            "risk_score": summary["risk_score"],
+            "violations": summary["violations"],
+            "decision_source": summary["decision_source"],
+            "webcam_status": "NOT_CONNECTED",
             "tab_switches": tab_switches,
             "started_at": s.start_time.strftime("%H:%M:%S") if s.start_time else "",
         })

@@ -101,12 +101,47 @@ export const LiveProctoringGrid: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 text-xs font-mono text-slate-400 py-2 border-y border-slate-800/60">
               <div>IP: <span className="text-slate-200">{sess.ip_address}</span></div>
               <div>Tab Switches: <span className={sess.tab_switches > 0 ? 'text-rose-400 font-bold' : 'text-slate-200'}>{sess.tab_switches}</span></div>
-              <div>Risk Score: <span className={sess.risk_score > 50 ? 'text-rose-400 font-bold' : 'text-emerald-400'}>{sess.risk_score}/100</span></div>
-              <div>Webcam: <span className="text-emerald-400 font-bold">ONLINE</span></div>
+              <div>Risk Score: <span className={sess.risk_score >= 40 ? 'text-rose-400 font-bold' : 'text-emerald-400'}>{sess.risk_score}/100</span></div>
+              <div>Webcam: <span className="text-slate-400">{sess.webcam_status === 'ONLINE_VERIFIED' ? 'ONLINE' : 'NOT CONNECTED'}</span></div>
             </div>
 
-            {/* Quick Invigilator Controls */}
-            <div className="flex items-center gap-2 pt-1">
+            {(sess.decision_source === 'AUTO_AGENT' || sess.decision_source === 'MANUAL_PROCTOR') && (
+              <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                <span
+                  className={`px-2 py-0.5 rounded-full border ${
+                    sess.decision_source === 'AUTO_AGENT'
+                      ? 'bg-purple-500/20 text-purple-200 border-purple-500/40'
+                      : 'bg-blue-500/20 text-blue-200 border-blue-500/40'
+                  }`}
+                >
+                  {sess.decision_source === 'AUTO_AGENT' ? 'FLAGGED BY AUTO-AGENT' : 'MANUAL PROCTOR ACTION'}
+                </span>
+              </div>
+            )}
+
+            {sess.violations && Object.keys(sess.violations).length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {Object.entries(sess.violations).map(([sig, cnt]) => (
+                  <span
+                    key={sig}
+                    className="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-700/50 text-[9.5px] font-mono text-rose-200"
+                  >
+                    {sig} ×{String(cnt)}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Human-in-the-loop Controls */}
+            <div className="flex items-center gap-2 pt-1 flex-wrap">
+              {(sess.status.includes('FLAGGED') || sess.status === 'TERMINATED') && (
+                <button
+                  onClick={() => handleProctorAction(sess.session_id, 'CLEAR')}
+                  className="flex-1 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-500/50 text-[11px] font-mono transition-colors"
+                >
+                  Clear Flag
+                </button>
+              )}
               <button
                 onClick={() => handleProctorAction(sess.session_id, 'WARN')}
                 className="flex-1 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600 text-amber-200 hover:text-white border border-amber-500/50 text-[11px] font-mono transition-colors"
@@ -117,7 +152,7 @@ export const LiveProctoringGrid: React.FC = () => {
                 onClick={() => handleProctorAction(sess.session_id, 'TERMINATE')}
                 className="flex-1 py-1 rounded-lg bg-rose-600/40 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/60 text-[11px] font-mono transition-colors"
               >
-                Terminate Session
+                Terminate
               </button>
             </div>
           </div>

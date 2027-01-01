@@ -37,6 +37,12 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [tabSwitches, setTabSwitches] = useState<number>(0);
   const [proctorAlerts, setProctorAlerts] = useState<number>(0);
+  const [liveRiskScore, setLiveRiskScore] = useState<number>(0);
+  const [sessionStatus, setSessionStatus] = useState<string>('ACTIVE');
+  const [sessionLocked, setSessionLocked] = useState<boolean>(false);
+  const [appealReason, setAppealReason] = useState<string>('');
+  const [appealStatus, setAppealStatus] = useState<string>('');
+  const [appealSending, setAppealSending] = useState<boolean>(false);
   const [timeLeft, setTimeLeft] = useState<number>(120 * 60); // 2 hours
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submissionResult, setSubmissionResult] = useState<ExamSubmissionOut | null>(null);
@@ -96,6 +102,20 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
         setSubmissionResult(null);
         setStatusMessage(null);
         setTabSwitches(0);
+        try {
+          const st = await api.getCandidateSessionStatus(selectedExamId);
+          setSessionStatus(st.session_status);
+          setSessionLocked(st.locked);
+          setLiveRiskScore(st.risk_score);
+          setTabSwitches(st.tab_switches || 0);
+          if (st.locked) {
+            setStatusMessage('This exam session was TERMINATED by proctoring policy and is locked.');
+          }
+        } catch {
+          setSessionStatus('ACTIVE');
+          setSessionLocked(false);
+          setLiveRiskScore(0);
+        }
       } catch (err) {
         console.warn('Using default examination questions', err);
       } finally {
@@ -114,53 +134,108 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
     }
   }, [selectedExamId, exams]);
 
-  const reportProctorTelemetry = async (eventType: string, reason: string) => {
+  const reportProctorTelemetry = async (signalType: string, reason: string) => {
+    if (!selectedExamId || submissionResult || sessionLocked) return;
+    // Map legacy/HUD event names into the 8 canonical proctoring signals
+    const mapSignal: Record<string, string> = {
+      TAB_SWITCH_WARNING: 'TAB_SWITCH',
+      CLIPBOARD_POLICY_VIOLATION: 'COPY_PASTE_ATTEMPT',
+      MULTI_FACE_DETECTED: 'WINDOW_BLUR',
+    };
+    const canonical = mapSignal[signalType] || signalType;
     setProctorAlerts((prev) => prev + 1);
-    setStatusMessage(`⚠️ AI Proctoring Telemetry (${eventType}): ${reason}`);
     try {
-      await api.ingestActivity({
-        user_id: user?.email || 'candidate.01@examsentinel.edu',
-        event_type: eventType,
-        resource_type: 'EXAM_SESSION',
-        resource_id: selectedExamId || 'EXAM-TERMINAL',
-        payload: { reason, tab_switches: tabSwitches }
+      const res = await api.reportProctorEvent(selectedExamId, {
+        signal: canonical,
+        detail: reason,
       });
-    } catch (e) {
-      console.warn(e);
+      setLiveRiskScore(res.risk_score);
+      setSessionStatus(res.session_status);
+      setSessionLocked(res.locked);
+      if (res.auto_action === 'TERMINATE' || res.locked) {
+        setStatusMessage(`SESSION TERMINATED BY AI AGENT (${res.risk_score}/100): ${res.message}`);
+      } else if (res.auto_action === 'WARN' || res.session_status === 'FLAGGED') {
+        setStatusMessage(`WARNING ISSUED BY AI AGENT (Risk ${res.risk_score}/100): ${res.message}`);
+      } else {
+        setStatusMessage(`AI Proctoring recorded ${canonical} (Risk ${res.risk_score}/100): ${reason}`);
+      }
+    } catch {
+      setStatusMessage(`AI Proctoring Telemetry (${canonical}): ${reason}`);
     }
   };
 
-  // Detect tab switches, window blur & clipboard anti-cheat attempts
+  // Detect tab switch, window blur, copy/cut/paste, right-click, fullscreen exit, and DevTools shortcuts
   useEffect(() => {
-    const handleVisibilityChange = async () => {
-      if (document.hidden && !submissionResult) {
+    if (!selectedExamId || submissionResult || sessionLocked) return;
+    const lastFired: Record<string, number> = {};
+    const throttledReport = (signal: string, reason: string) => {
+      const now = Date.now();
+      if (lastFired[signal] && now - lastFired[signal] < 1200) return;
+      lastFired[signal] = now;
+      reportProctorTelemetry(signal, reason);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
         setTabSwitches((prev) => prev + 1);
-        await reportProctorTelemetry(
-          'TAB_SWITCH_WARNING',
-          'Browser focus loss during candidate exam terminal session'
-        );
+        throttledReport('TAB_SWITCH', 'Candidate switched tabs or minimized browser during exam');
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (!document.hidden) {
+        throttledReport('WINDOW_BLUR', 'Exam window lost focus (second monitor or external app)');
       }
     };
 
     const handleClipboardBlock = (e: ClipboardEvent) => {
-      if (!submissionResult) {
+      e.preventDefault();
+      throttledReport('COPY_PASTE_ATTEMPT', `Blocked ${e.type.toUpperCase()} attempt inside locked exam terminal`);
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      throttledReport('COPY_PASTE_ATTEMPT', 'Blocked right-click context menu inside exam terminal');
+    };
+
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        throttledReport('FULLSCREEN_EXIT', 'Candidate exited fullscreen examination mode');
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const devtoolsCombo =
+        key === 'f12' ||
+        key === 'printscreen' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+        ((e.ctrlKey || e.metaKey) && key === 'u');
+      if (devtoolsCombo) {
         e.preventDefault();
-        reportProctorTelemetry(
-          'CLIPBOARD_POLICY_VIOLATION',
-          `Blocked ${e.type.toUpperCase()} attempt inside locked examination terminal`
-        );
+        throttledReport('DEVTOOLS_SHORTCUT', `Blocked restricted shortcut (${e.key}) inside exam terminal`);
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('copy', handleClipboardBlock);
+    document.addEventListener('cut', handleClipboardBlock);
     document.addEventListener('paste', handleClipboardBlock);
+    document.addEventListener('contextmenu', handleContextMenu);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('copy', handleClipboardBlock);
+      document.removeEventListener('cut', handleClipboardBlock);
       document.removeEventListener('paste', handleClipboardBlock);
+      document.removeEventListener('contextmenu', handleContextMenu);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [submissionResult, selectedExamId, user]);
+  }, [submissionResult, sessionLocked, selectedExamId, user]);
 
   // Countdown timer
   useEffect(() => {
@@ -266,7 +341,7 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
               }`}
             >
               <Camera className="h-4 w-4 text-emerald-400" />
-              <span>Tab: <strong>{tabSwitches}</strong> | Proctor Flags: <strong>{proctorAlerts}</strong></span>
+              <span>Tab: <strong>{tabSwitches}</strong> | Flags: <strong>{proctorAlerts}</strong> | Risk: <strong className={liveRiskScore >= 40 ? 'text-rose-400' : 'text-emerald-300'}>{liveRiskScore}/100</strong></span>
             </div>
           </div>
         </div>
@@ -296,7 +371,49 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
       )}
 
       {/* Main Testing View */}
-      {!submissionResult ? (
+      {sessionLocked ? (
+        <div className="p-8 rounded-2xl bg-rose-950/40 border border-rose-500/60 text-center space-y-4">
+          <AlertTriangle className="h-10 w-10 text-rose-400 mx-auto" />
+          <h3 className="text-base font-bold text-rose-200">Session Terminated by Autonomous Proctoring Policy</h3>
+          <p className="text-xs font-mono text-rose-100/90 max-w-xl mx-auto">
+            Risk Score reached <strong>{liveRiskScore}/100</strong> ({sessionStatus}). Your examination session is locked and all violations have been anchored to the audit ledger.
+          </p>
+          <div className="max-w-lg mx-auto text-left p-4 rounded-xl bg-slate-950/80 border border-slate-700 space-y-2.5">
+            <label className="block text-xs font-semibold text-slate-200">
+              Had a valid reason (power loss, Wi-Fi drop, OS popup)? Request reinstatement:
+            </label>
+            <textarea
+              rows={2}
+              value={appealReason}
+              onChange={(e) => setAppealReason(e.target.value)}
+              placeholder="Explain what happened so your Exam Admin or Invigilator can review and click Clear Flag…"
+              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+            />
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-mono text-emerald-300">{appealStatus}</span>
+              <button
+                disabled={appealSending || appealReason.trim().length < 5}
+                onClick={async () => {
+                  setAppealSending(true);
+                  setAppealStatus('');
+                  try {
+                    const res = await api.submitProctorAppeal(selectedExamId, appealReason.trim());
+                    setAppealStatus(res.message);
+                    setAppealReason('');
+                  } catch (err: any) {
+                    setAppealStatus(err?.response?.data?.detail || 'Failed to send appeal.');
+                  } finally {
+                    setAppealSending(false);
+                  }
+                }}
+                className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-semibold text-white"
+              >
+                {appealSending ? 'Sending…' : 'Submit Appeal'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : !submissionResult ? (
         isLoadingQuestions ? (
           <div className="p-12 text-center text-xs font-mono text-cyan-400">
             Loading examination question paper from cryptographic store...

@@ -366,6 +366,39 @@ export const api = {
     const res = await apiClient.post(`/exams/sessions/${sessionId}/proctor-action?action=${action}`);
     return res.data;
   },
+  getCandidateSessionStatus: async (examId: string): Promise<{
+    session_id: string;
+    exam_id: string;
+    session_status: string;
+    locked: boolean;
+    risk_score: number;
+    violations: Record<string, number>;
+    tab_switches: number;
+    decision_source: string;
+  }> => {
+    const res = await apiClient.get(`/exams/${examId}/session-status`);
+    return res.data;
+  },
+  reportProctorEvent: async (
+    examId: string,
+    payload: { signal: string; detail?: string; device_fingerprint?: string }
+  ): Promise<{
+    session_id: string;
+    session_status: string;
+    auto_action: string;
+    locked: boolean;
+    risk_score: number;
+    violations: Record<string, number>;
+    triggered_signals: string[];
+    message: string;
+  }> => {
+    const res = await apiClient.post(`/exams/${examId}/proctor-event`, payload);
+    return res.data;
+  },
+  submitProctorAppeal: async (examId: string, reason: string) => {
+    const res = await apiClient.post(`/exams/${examId}/proctor-appeal`, { reason });
+    return res.data;
+  },
 
   // ML Threat Intelligence & XAI
   getMlStatus: async (): Promise<MlModelStatus> => {
