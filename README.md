@@ -2,6 +2,7 @@
 
 **A Decentralized Blockchain and Agentic AI Framework for Proactive Insider Threat Detection in Examination Systems**
 
+[![CI](https://github.com/Rajeshwari1412/BlockExam-AI-Blockchain-AI-for-exam-security/actions/workflows/ci.yml/badge.svg)](https://github.com/Rajeshwari1412/BlockExam-AI-Blockchain-AI-for-exam-security/actions/workflows/ci.yml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/Frontend-React_18_TypeScript-61DAFB.svg?logo=react&logoColor=black)](https://react.dev)
 [![Solidity](https://img.shields.io/badge/Blockchain-Solidity_0.8.20-363636.svg?logo=solidity&logoColor=white)](https://soliditylang.org)
@@ -181,6 +182,50 @@ python -m pytest tests -v
 ```bash
 cd frontend
 npm run build
+```
+
+### Run Smart Contract Tests (Hardhat)
+```bash
+cd blockchain
+npm install
+npx hardhat compile
+npx hardhat test
+```
+
+### Option 3: Docker Compose
+```bash
+docker compose up --build
+```
+
+---
+
+## 📁 Project Structure
+
+```text
+BlockExam-AI-Blockchain-AI-for-exam-security/
+├── .github/workflows/ci.yml   # GitHub Actions CI (pytest + Vite build + Hardhat)
+├── backend/                   # FastAPI core, 7-agent AI orchestrator, Isolation Forest ML, Merkle tree, TOTP MFA
+│   ├── app/agents/            # 7 cooperative agents + orchestrator
+│   ├── app/api/v1/            # REST & WebSocket endpoints
+│   ├── app/blockchain/        # Merkle tree, Web3 client, ABI
+│   ├── app/core/              # Config, database, JWT security, TOTP, WebSocket manager
+│   ├── app/ml/                # Feature extractor, Isolation Forest detector, risk scorer
+│   ├── app/models/ & schemas/ # SQLAlchemy models & Pydantic schemas
+│   ├── app/services/          # Activity, blockchain, incident & threat simulator services
+│   └── tests/                 # Pytest test suite (auth, agents, ML, blockchain, new tech)
+├── blockchain/                # Hardhat workspace & Solidity AuditLedger.sol
+│   ├── contracts/AuditLedger.sol
+│   ├── scripts/deploy.js
+│   └── test/AuditLedger.test.js
+├── frontend/                  # React 18 + TypeScript + Vite + Tailwind SOC UI
+│   └── src/
+│       ├── components/        # blockchain, dashboard, exams, incidents, layout, simulator
+│       ├── context/           # AuthContext, ThemeContext, WebSocketContext
+│       ├── pages/             # Login, Dashboard, Exams, Incidents, Blockchain Audit, Simulator
+│       └── services/api.ts
+├── docker-compose.yml
+├── start.bat / start.sh
+└── .env.example
 ```
 
 ---

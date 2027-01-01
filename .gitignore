@@ -49,6 +49,11 @@ blockchain/artifacts/
 blockchain/typechain/
 blockchain/typechain-types/
 
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
 # IDE / OS
 .vscode/
 .idea/
