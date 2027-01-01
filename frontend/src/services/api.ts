@@ -252,6 +252,57 @@ export const api = {
     const res = await apiClient.post(`/exams/papers/access/${paperId}?action=${action}`);
     return res.data;
   },
+  deleteDraftQuestionPaper: async (paperId: string) => {
+    const res = await apiClient.delete(`/exams/papers/${paperId}`);
+    return res.data;
+  },
+  uploadQuestionPaperFile: async (paperId: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await apiClient.post(`/exams/papers/${paperId}/upload-file`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data;
+  },
+  downloadEncryptedPaperFile: async (paperId: string): Promise<{ blob: Blob; filename: string; watermark: string }> => {
+    const res = await apiClient.get(`/exams/papers/${paperId}/download-file`, {
+      responseType: 'blob',
+    });
+    const cd = res.headers['content-disposition'] || '';
+    const match = cd.match(/filename="([^"]+)"/);
+    return {
+      blob: res.data,
+      filename: match ? match[1] : 'question-paper',
+      watermark: res.headers['x-watermark-tag'] || '',
+    };
+  },
+  getManageableQuestions: async (examId: string): Promise<Array<{
+    id: string;
+    exam_id: string;
+    question_text: string;
+    question_type: string;
+    options: string[];
+    correct_answer: string;
+    marks: number;
+    difficulty: string;
+  }>> => {
+    const res = await apiClient.get(`/exams/${examId}/questions-manage`);
+    return res.data;
+  },
+  updateQuestion: async (questionId: string, data: {
+    question_text?: string;
+    options?: string[];
+    correct_answer?: string;
+    marks?: number;
+    difficulty?: string;
+  }) => {
+    const res = await apiClient.put(`/exams/questions/${questionId}`, data);
+    return res.data;
+  },
+  deleteQuestion: async (questionId: string) => {
+    const res = await apiClient.delete(`/exams/questions/${questionId}`);
+    return res.data;
+  },
   addQuestionToExam: async (examId: string, data: {
     exam_id: string;
     question_text: string;

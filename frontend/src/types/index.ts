@@ -185,6 +185,7 @@ export interface QuestionPaper {
   download_count: number;
   max_allowed_downloads: number;
   status: string;
+  file_uri?: string;
   created_at: string;
 }
 

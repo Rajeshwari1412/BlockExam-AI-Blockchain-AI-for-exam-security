@@ -1,12 +1,18 @@
 from typing import List, Any, Optional, Dict
+import mimetypes
 import uuid
 import json
 import hashlib
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.vault_crypto import (
+    delete_encrypted_file,
+    load_and_decrypt,
+    validate_and_encrypt_save,
+)
 from app.models import (
     Examination, Question, QuestionPaper, Candidate, ExamSession,
     User, ActivityEvent, ExamSubmission, BlockchainRecord
@@ -439,8 +445,28 @@ async def access_question_paper(
     if qp.status == "COMPROMISED_LOCK":
         raise HTTPException(status_code=403, detail="Question Paper is currently locked under emergency security quarantine")
 
-    event_type = "QP_DOWNLOAD" if action.upper() == "DOWNLOAD" else "QP_VIEW"
-    if action.upper() == "DOWNLOAD":
+    action_upper = action.upper()
+    if action_upper == "DOWNLOAD" and qp.download_count >= qp.max_allowed_downloads:
+        await ActivityService.log_and_process_activity(
+            db=db,
+            user_id=current_user.id,
+            event_type="BULK_DOWNLOAD",
+            resource_type="QUESTION_PAPER",
+            resource_id=qp.paper_code,
+            payload={
+                "paper_code": qp.paper_code,
+                "action": "DOWNLOAD_BLOCKED_LIMIT",
+                "download_count": qp.download_count,
+                "max_allowed_downloads": qp.max_allowed_downloads,
+            },
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Download limit reached ({qp.download_count}/{qp.max_allowed_downloads}). Contact Super Admin or review audit logs.",
+        )
+
+    event_type = "QP_DOWNLOAD" if action_upper == "DOWNLOAD" else "QP_VIEW"
+    if action_upper == "DOWNLOAD":
         qp.download_count += 1
         db.commit()
 
@@ -538,6 +564,182 @@ def update_question(
         "marks": q.marks,
         "difficulty": q.difficulty,
     }
+
+
+@router.get("/{exam_id}/questions-manage")
+def list_questions_for_management(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    """Question Paper Manager / Super Admin only: full question details for editing."""
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    rows = db.query(Question).filter(Question.exam_id == exam.id).order_by(Question.created_at, Question.id).all()
+    out = []
+    for q in rows:
+        try:
+            opts = json.loads(q.options_json or "[]")
+        except Exception:
+            opts = []
+        out.append({
+            "id": q.id,
+            "exam_id": q.exam_id,
+            "question_text": q.question_text,
+            "question_type": q.question_type,
+            "options": opts if isinstance(opts, list) else [],
+            "correct_answer": q.correct_answer or "",
+            "marks": q.marks,
+            "difficulty": q.difficulty,
+        })
+    return out
+
+
+@router.delete("/questions/{question_id}")
+def delete_question(
+    question_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    """Question Paper Manager / Super Admin only: delete a question."""
+    q = db.query(Question).filter(Question.id == question_id).first()
+    if not q:
+        raise HTTPException(status_code=404, detail="Question not found")
+    db.delete(q)
+    db.commit()
+    return {"success": True, "deleted_id": question_id}
+
+
+@router.delete("/papers/{paper_id}")
+def delete_draft_question_paper(
+    paper_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    """Question Paper Manager / Super Admin only: delete a DRAFT question paper."""
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question Paper not found")
+    if qp.status != "DRAFT":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only DRAFT question papers can be deleted (current status: {qp.status}).",
+        )
+    delete_encrypted_file(qp.file_uri or "")
+    paper_code = qp.paper_code
+    db.delete(qp)
+    db.commit()
+    return {"success": True, "deleted_paper_code": paper_code}
+
+
+@router.post("/papers/{paper_id}/upload-file")
+async def upload_encrypted_paper_file(
+    paper_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    """Encrypts an uploaded .pdf/.docx/.txt question paper at rest using Fernet and anchors its SHA-256 hash."""
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question Paper not found")
+    if qp.status == "COMPROMISED_LOCK":
+        raise HTTPException(status_code=403, detail="Cannot upload to a quarantined question paper.")
+
+    raw_bytes = await file.read()
+    old_uri = qp.file_uri or ""
+    file_uri, sha256_hex, safe_name = validate_and_encrypt_save(raw_bytes, file.filename or "paper.txt")
+    if old_uri.startswith("localenc://"):
+        delete_encrypted_file(old_uri)
+
+    qp.file_uri = file_uri
+    qp.encryption_hash = sha256_hex
+    event_uuid = f"PAPER-FILE-{uuid.uuid4().hex[:12].upper()}"
+    b_record = BlockchainService.anchor_generic_event(
+        db=db,
+        event_uuid=event_uuid,
+        event_type="QUESTION_PAPER_FILE_UPLOADED",
+        user_id=current_user.id,
+        record_hash=sha256_hex,
+        metadata_uri=f"vault://{qp.paper_code}/{safe_name}",
+    )
+    db.commit()
+    db.refresh(qp)
+    return {
+        "success": True,
+        "paper_id": qp.id,
+        "paper_code": qp.paper_code,
+        "filename": safe_name,
+        "size_bytes": len(raw_bytes),
+        "sha256_hash": sha256_hex,
+        "blockchain_tx_hash": b_record.transaction_hash,
+        "block_number": b_record.block_number,
+        "file_uri": qp.file_uri,
+    }
+
+
+@router.get("/papers/{paper_id}/download-file")
+async def download_encrypted_paper_file(
+    paper_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    """Decrypts an uploaded question paper file on-the-fly after RBAC, quarantine, and download-limit checks."""
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question Paper not found")
+    if qp.status == "COMPROMISED_LOCK":
+        raise HTTPException(status_code=403, detail="Question Paper is currently locked under emergency security quarantine")
+    if qp.download_count >= qp.max_allowed_downloads:
+        await ActivityService.log_and_process_activity(
+            db=db,
+            user_id=current_user.id,
+            event_type="BULK_DOWNLOAD",
+            resource_type="QUESTION_PAPER",
+            resource_id=qp.paper_code,
+            payload={
+                "paper_code": qp.paper_code,
+                "action": "ENCRYPTED_FILE_DOWNLOAD_BLOCKED",
+                "download_count": qp.download_count,
+                "max_allowed_downloads": qp.max_allowed_downloads,
+            },
+        )
+        raise HTTPException(
+            status_code=403,
+            detail=f"Download limit reached ({qp.download_count}/{qp.max_allowed_downloads}).",
+        )
+
+    plaintext, orig_name = load_and_decrypt(qp.file_uri or "")
+    qp.download_count += 1
+    db.commit()
+
+    watermark = f"{qp.watermark_tag} | ACCESSED_BY_{current_user.email} | TS_{datetime.now(timezone.utc).isoformat()}"
+    await ActivityService.log_and_process_activity(
+        db=db,
+        user_id=current_user.id,
+        event_type="QP_DOWNLOAD",
+        resource_type="QUESTION_PAPER",
+        resource_id=qp.paper_code,
+        payload={
+            "paper_code": qp.paper_code,
+            "action": "ENCRYPTED_FILE_DOWNLOAD",
+            "filename": orig_name,
+            "download_count": qp.download_count,
+        },
+    )
+
+    media_type, _ = mimetypes.guess_type(orig_name)
+    return Response(
+        content=plaintext,
+        media_type=media_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{orig_name}"',
+            "X-Content-Type-Options": "nosniff",
+            "X-Watermark-Tag": watermark,
+            "X-Paper-SHA256": qp.encryption_hash,
+        },
+    )
 
 
 @router.put("/{exam_id}/schedule", response_model=ExamOut)

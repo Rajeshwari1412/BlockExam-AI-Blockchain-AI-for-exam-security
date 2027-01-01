@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Eye,
   FileText,
+  FileUp,
   History,
   Lock,
+  Pencil,
   Plus,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
 import { Examination, QuestionPaper } from '../../types';
@@ -40,6 +43,35 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
   const [historyPaper, setHistoryPaper] = useState<QuestionPaper | null>(null);
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+
+  // File upload state (encrypted at rest via Fernet)
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadTargetPaper, setUploadTargetPaper] = useState<QuestionPaper | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+
+  // Manage / Edit / Delete Questions modal state
+  const [managePaper, setManagePaper] = useState<QuestionPaper | null>(null);
+  const [manageQuestions, setManageQuestions] = useState<Array<{
+    id: string;
+    exam_id: string;
+    question_text: string;
+    question_type: string;
+    options: string[];
+    correct_answer: string;
+    marks: number;
+    difficulty: string;
+  }>>([]);
+  const [manageLoading, setManageLoading] = useState(false);
+  const [editingQId, setEditingQId] = useState<string | null>(null);
+  const [editQForm, setEditQForm] = useState({
+    question_text: '',
+    options_text: '',
+    correct_answer: '',
+    marks: 5,
+    difficulty: 'MEDIUM',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const [exams, setExams] = useState<Examination[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -229,6 +261,177 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
     }
   };
 
+  const openManageQuestions = async (paper: QuestionPaper) => {
+    setManagePaper(paper);
+    setEditingQId(null);
+    setManageLoading(true);
+    try {
+      const list = await api.getManageableQuestions(paper.exam_id);
+      setManageQuestions(list);
+    } catch (err: any) {
+      setManageQuestions([]);
+      setAccessResult({
+        success: false,
+        message: err.response?.data?.detail || 'Failed to load questions.',
+      });
+    } finally {
+      setManageLoading(false);
+    }
+  };
+
+  const startEditQuestion = (q: {
+    id: string;
+    question_text: string;
+    options: string[];
+    correct_answer: string;
+    marks: number;
+    difficulty: string;
+  }) => {
+    setEditingQId(q.id);
+    setEditQForm({
+      question_text: q.question_text,
+      options_text: (q.options || []).join('\n'),
+      correct_answer: q.correct_answer || '',
+      marks: q.marks,
+      difficulty: q.difficulty || 'MEDIUM',
+    });
+  };
+
+  const handleSaveEditQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingQId || !managePaper) return;
+    setSavingEdit(true);
+    try {
+      await api.updateQuestion(editingQId, {
+        question_text: editQForm.question_text.trim(),
+        options: editQForm.options_text.split('\n').map((s) => s.trim()).filter(Boolean),
+        correct_answer: editQForm.correct_answer.trim(),
+        marks: Number(editQForm.marks) || 5,
+        difficulty: editQForm.difficulty,
+      });
+      setAccessResult({
+        success: true,
+        message: `Question updated for ${managePaper.paper_code}. Click Seal Hash to refresh the ledger hash.`,
+      });
+      setEditingQId(null);
+      await openManageQuestions(managePaper);
+      onPaperAccessed();
+    } catch (err: any) {
+      setAccessResult({
+        success: false,
+        message: err.response?.data?.detail || 'Failed to update question.',
+      });
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteQuestion = async (qId: string) => {
+    if (!managePaper || !window.confirm('Delete this question from the examination?')) return;
+    try {
+      await api.deleteQuestion(qId);
+      setAccessResult({
+        success: true,
+        message: `Question deleted from ${managePaper.paper_code}. Click Seal Hash to refresh the ledger hash.`,
+      });
+      await openManageQuestions(managePaper);
+      onPaperAccessed();
+    } catch (err: any) {
+      setAccessResult({
+        success: false,
+        message: err.response?.data?.detail || 'Failed to delete question.',
+      });
+    }
+  };
+
+  const handleDeleteDraftPaper = async (qp: QuestionPaper) => {
+    if (!window.confirm(`Delete DRAFT paper ${qp.paper_code}? This cannot be undone.`)) return;
+    try {
+      await api.deleteDraftQuestionPaper(qp.id);
+      setAccessResult({
+        success: true,
+        message: `Draft paper ${qp.paper_code} deleted.`,
+      });
+      onPaperAccessed();
+    } catch (err: any) {
+      setAccessResult({
+        success: false,
+        message: err.response?.data?.detail || 'Failed to delete draft paper.',
+      });
+    }
+  };
+
+  const triggerUploadPicker = (qp: QuestionPaper) => {
+    setUploadTargetPaper(qp);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !uploadTargetPaper) return;
+    setUploadingId(uploadTargetPaper.id);
+    try {
+      const res = await api.uploadQuestionPaperFile(uploadTargetPaper.id, file);
+      setAccessResult({
+        success: true,
+        message: `Encrypted file '${res.filename}' (${Math.round(res.size_bytes / 1024 * 10) / 10} KB) uploaded to ${res.paper_code} and anchored on Block #${res.block_number}.`,
+        watermark: `SHA-256: ${res.sha256_hash.slice(0, 20)}…`,
+      });
+      onPaperAccessed();
+    } catch (err: any) {
+      setAccessResult({
+        success: false,
+        message: err.response?.data?.detail || 'Failed to upload encrypted file.',
+      });
+    } finally {
+      setUploadingId(null);
+      setUploadTargetPaper(null);
+    }
+  };
+
+  const handleDownloadEncryptedFile = async (qp: QuestionPaper) => {
+    setDownloadingFileId(qp.id);
+    try {
+      const { blob, filename, watermark } = await api.downloadEncryptedPaperFile(qp.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setAccessResult({
+        success: true,
+        message: `Decrypted file '${filename}' downloaded from ${qp.paper_code}.`,
+        watermark,
+      });
+      onPaperAccessed();
+    } catch (err: any) {
+      let detail = 'Encrypted file download blocked.';
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await err.response.data.text());
+          detail = parsed.detail || detail;
+        } catch {}
+      } else if (err?.response?.data?.detail) {
+        detail = err.response.data.detail;
+      }
+      setAccessResult({ success: false, message: detail });
+    } finally {
+      setDownloadingFileId(null);
+    }
+  };
+
+  const parseUploadedFilename = (fileUri?: string) => {
+    if (!fileUri || !fileUri.startsWith('localenc://')) return '';
+    const parts = fileUri.slice('localenc://'.length).split('|');
+    return parts.length > 1 ? parts[1] : 'encrypted-paper';
+  };
+
   const openHistory = async (paper: QuestionPaper) => {
     setHistoryPaper(paper);
     setHistoryLoading(true);
@@ -273,49 +476,56 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
 
       {accessResult && (
         <div
-          className={`p-4 rounded-xl border text-xs font-mono space-y-2.5 ${
+          className={`fixed bottom-5 right-5 z-50 max-w-md w-[calc(100%-2.5rem)] p-4 rounded-xl border text-xs font-mono shadow-2xl backdrop-blur-md space-y-2 ${
             accessResult.success
-              ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
-              : 'bg-rose-950/40 border-rose-500/50 text-rose-200'
+              ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-100'
+              : 'bg-rose-950/95 border-rose-500/70 text-rose-100'
           }`}
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {accessResult.success ? <ShieldCheck className="h-4 w-4 shrink-0" /> : <ShieldAlert className="h-4 w-4 shrink-0" />}
-              <span>{accessResult.message}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              {accessResult.watermark && (
-                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 truncate max-w-[260px]">
-                  {accessResult.watermark}
-                </span>
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2">
+              {accessResult.success ? (
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+              ) : (
+                <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
               )}
-              <button
-                onClick={() => setAccessResult(null)}
-                className="text-slate-400 hover:text-white shrink-0"
-                title="Dismiss"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-          {accessResult.decrypted_content && (
-            <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 text-slate-200 space-y-1">
-              <div className="flex items-center gap-1.5 text-[10.5px] text-indigo-300 uppercase tracking-wide">
-                <FileText className="h-3.5 w-3.5" />
-                <span>Paper Contents ({accessResult.paper_code})</span>
+              <div className="space-y-1">
+                <div className="font-bold uppercase tracking-wide text-[10px]">
+                  {accessResult.success ? 'Vault Action Complete' : 'Blocked by Security Policy'}
+                </div>
+                <div className="leading-relaxed">{accessResult.message}</div>
               </div>
-              <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200 font-mono">
-                {accessResult.decrypted_content}
-              </pre>
+            </div>
+            <button
+              onClick={() => setAccessResult(null)}
+              className="text-slate-300 hover:text-white shrink-0"
+              title="Dismiss"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {accessResult.watermark && (
+            <div className="text-[10px] px-2 py-1 rounded bg-slate-950/80 border border-slate-700/80 break-all text-slate-200">
+              {accessResult.watermark}
             </div>
           )}
         </div>
       )}
 
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.docx,.txt"
+        className="hidden"
+        onChange={handleFileSelected}
+      />
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {papers.map((qp) => {
           const isLocked = qp.status === 'COMPROMISED_LOCK';
+          const isDraft = qp.status === 'DRAFT';
+          const limitReached = qp.download_count >= qp.max_allowed_downloads;
+          const uploadedName = parseUploadedFilename(qp.file_uri);
           return (
             <div
               key={qp.id}
@@ -326,17 +536,30 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
               }`}
             >
               <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-slate-200 font-mono">{qp.paper_code}</span>
-                  <span
-                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                      isLocked
-                        ? 'bg-rose-950 text-rose-400 border-rose-800'
-                        : 'bg-indigo-950 text-indigo-300 border-indigo-800'
-                    }`}
-                  >
-                    {qp.status}
-                  </span>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-bold text-slate-200 font-mono truncate">{qp.paper_code}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                        isLocked
+                          ? 'bg-rose-950 text-rose-400 border-rose-800'
+                          : isDraft
+                          ? 'bg-amber-950 text-amber-300 border-amber-700/60'
+                          : 'bg-indigo-950 text-indigo-300 border-indigo-800'
+                      }`}
+                    >
+                      {qp.status}
+                    </span>
+                    {canManagePapers && isDraft && (
+                      <button
+                        onClick={() => handleDeleteDraftPaper(qp)}
+                        title="Delete DRAFT paper"
+                        className="p-1 rounded-md text-rose-400 hover:bg-rose-950/60 border border-transparent hover:border-rose-700/50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-1 text-[11px] font-mono text-slate-400">
@@ -346,9 +569,21 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                   <div className="truncate">
                     Watermark: <span className="text-slate-300">{qp.watermark_tag}</span>
                   </div>
-                  <div>
-                    Downloads: <span className="text-cyan-400 font-bold">{qp.download_count}</span> / {qp.max_allowed_downloads} max
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span>
+                      Downloads: <span className={`font-bold ${limitReached ? 'text-rose-400' : 'text-cyan-400'}`}>{qp.download_count}</span> / {qp.max_allowed_downloads} max
+                    </span>
+                    {limitReached && (
+                      <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-rose-950/80 text-rose-300 border border-rose-700/60">
+                        LIMIT REACHED
+                      </span>
+                    )}
                   </div>
+                  {uploadedName && (
+                    <div className="truncate text-emerald-300">
+                      File: {uploadedName} (Fernet AES)
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -374,6 +609,29 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                   )}
                 </div>
 
+                {canManagePapers && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => triggerUploadPicker(qp)}
+                      disabled={uploadingId === qp.id || isLocked}
+                      className="flex-1 py-1.5 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/40 text-violet-300 text-[11px] font-mono font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                    >
+                      <FileUp className="h-3.5 w-3.5" />
+                      <span>{uploadingId === qp.id ? 'Encrypting…' : uploadedName ? 'Replace File' : 'Upload File'}</span>
+                    </button>
+                    {uploadedName && (
+                      <button
+                        onClick={() => handleDownloadEncryptedFile(qp)}
+                        disabled={downloadingFileId === qp.id || isLocked}
+                        className="flex-1 py-1.5 rounded-lg bg-teal-600/20 hover:bg-teal-600/30 border border-teal-500/40 text-teal-300 text-[11px] font-mono font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{downloadingFileId === qp.id ? 'Decrypting…' : 'Get File'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {(canManagePapers || canViewHistory) && (
                   <div className="flex items-center gap-2 flex-wrap">
                     {canManagePapers && (
@@ -384,6 +642,16 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Add Q</span>
+                      </button>
+                    )}
+                    {canManagePapers && (
+                      <button
+                        onClick={() => openManageQuestions(qp)}
+                        disabled={isLocked}
+                        className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-mono font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Manage Qs</span>
                       </button>
                     )}
                     {canManagePapers && (
@@ -686,6 +954,121 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {managePaper && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-3xl border border-slate-700 p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-white">Manage Questions (Edit / Delete)</h3>
+                <p className="text-[11px] font-mono text-indigo-300">{managePaper.paper_code}</p>
+              </div>
+              <button onClick={() => { setManagePaper(null); setEditingQId(null); }} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {manageLoading ? (
+              <div className="soc-skeleton h-32" />
+            ) : manageQuestions.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-8">No questions attached to this examination yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {manageQuestions.map((q, idx) => (
+                  <div key={q.id} className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
+                    {editingQId === q.id ? (
+                      <form onSubmit={handleSaveEditQuestion} className="space-y-2.5">
+                        <textarea
+                          required
+                          rows={2}
+                          value={editQForm.question_text}
+                          onChange={(e) => setEditQForm({ ...editQForm, question_text: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                        />
+                        <textarea
+                          rows={3}
+                          value={editQForm.options_text}
+                          onChange={(e) => setEditQForm({ ...editQForm, options_text: e.target.value })}
+                          placeholder="Options (one per line)"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono"
+                        />
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            value={editQForm.correct_answer}
+                            onChange={(e) => setEditQForm({ ...editQForm, correct_answer: e.target.value })}
+                            placeholder="Correct answer"
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={editQForm.marks}
+                            onChange={(e) => setEditQForm({ ...editQForm, marks: Number(e.target.value) })}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                          />
+                          <select
+                            value={editQForm.difficulty}
+                            onChange={(e) => setEditQForm({ ...editQForm, difficulty: e.target.value })}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                          >
+                            <option value="EASY">EASY</option>
+                            <option value="MEDIUM">MEDIUM</option>
+                            <option value="HARD">HARD</option>
+                          </select>
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingQId(null)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-200"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={savingEdit}
+                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            {savingEdit ? 'Saving…' : 'Save Changes'}
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="text-xs font-semibold text-slate-100">
+                            {idx + 1}. {q.question_text}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400">
+                            Marks: <span className="text-cyan-300">{q.marks}</span> · Difficulty: <span className="text-amber-300">{q.difficulty}</span> · Answer: <span className="text-emerald-300">{q.correct_answer || '—'}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            onClick={() => startEditQuestion(q)}
+                            className="p-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300"
+                            title="Edit question"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteQuestion(q.id)}
+                            className="p-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 border border-rose-700/50 text-rose-300"
+                            title="Delete question"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
