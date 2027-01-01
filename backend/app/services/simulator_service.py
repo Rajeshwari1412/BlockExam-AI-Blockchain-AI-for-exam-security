@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
-from app.models import User, BehaviorProfile, Examination, QuestionPaper, ActivityEvent, SecurityIncident, Question, ExamSubmission
+from app.models import User, BehaviorProfile, Examination, QuestionPaper, ActivityEvent, SecurityIncident, Question, ExamSubmission, Candidate
 from app.services.activity_service import ActivityService
 from app.services.blockchain_service import BlockchainService
 from app.blockchain.web3_client import blockchain_client
@@ -553,6 +553,30 @@ class SimulatorService:
                 )
                 db.add(submission)
                 db.flush()
+
+        # 5. Seed idempotent Candidate assignments for demo Candidate (CS401 & CY502 assigned; AI301 unassigned)
+        alice = db.query(User).filter(User.email == "candidate.01@examsentinel.edu").first()
+        if alice:
+            for code, seat in [("EXAM-2026-CS401", "A-101"), ("EXAM-2026-CY502", "B-204")]:
+                exam = db.query(Examination).filter(Examination.exam_code == code).first()
+                if not exam:
+                    continue
+                exists = (
+                    db.query(Candidate)
+                    .filter(Candidate.user_id == alice.id, Candidate.exam_id == exam.id)
+                    .first()
+                )
+                if not exists:
+                    enrollment_no = f"ENR-{code.split('-')[-1]}-{alice.id[:6].upper()}"
+                    dup_enr = db.query(Candidate).filter(Candidate.enrollment_no == enrollment_no).first()
+                    if not dup_enr:
+                        db.add(Candidate(
+                            user_id=alice.id,
+                            enrollment_no=enrollment_no,
+                            exam_id=exam.id,
+                            seat_number=seat,
+                            status="REGISTERED",
+                        ))
 
         db.commit()
 

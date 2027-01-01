@@ -3,56 +3,115 @@ import uuid
 import json
 import hashlib
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models import Examination, Question, QuestionPaper, Candidate, ExamSession, User, ActivityEvent, ExamSubmission, BlockchainRecord
+from app.models import (
+    Examination, Question, QuestionPaper, Candidate, ExamSession,
+    User, ActivityEvent, ExamSubmission, BlockchainRecord
+)
 from app.schemas.exam import (
     ExamCreate, ExamOut, QuestionCreate, QuestionPaperCreate, QuestionPaperOut, ExamSessionOut,
     ExamWithQuestionsCreate, ExamQuestionPublic, ExamSubmissionRequest, ExamSubmissionOut,
     CertificateVerificationResponse, QuestionResultDetail
 )
-from app.api.v1.auth import get_current_user
+from app.api.v1.auth import get_current_user, require_roles
 from app.services.activity_service import ActivityService
 from app.services.blockchain_service import BlockchainService
 
 router = APIRouter(prefix="/exams", tags=["Examination Management"])
 
+# Role groups matching exam workflow permissions
+PAPER_MANAGERS = ("Super Admin", "Question Paper Manager")
+PAPER_READERS = ("Super Admin", "Question Paper Manager", "Exam Admin", "Security Analyst")
+EXAM_SCHEDULERS = ("Super Admin", "Exam Admin")
+EXAM_CREATORS_WITH_QUESTIONS = ("Super Admin", "Exam Admin", "Question Paper Manager")
+PROCTORS = ("Super Admin", "Invigilator", "Exam Admin", "Security Analyst")
+SUBMISSION_AUDITORS = ("Super Admin", "Exam Admin", "Invigilator", "Security Analyst")
+TAMPER_TESTERS = ("Super Admin", "Security Analyst", "Exam Admin")
+
+
+class QuestionUpdateInput(BaseModel):
+    question_text: Optional[str] = None
+    question_type: Optional[str] = None
+    options: Optional[List[str]] = None
+    correct_answer: Optional[str] = None
+    marks: Optional[int] = None
+    difficulty: Optional[str] = None
+
+
+class ExamScheduleUpdate(BaseModel):
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
+    duration_minutes: Optional[int] = None
+    total_marks: Optional[int] = None
+    passing_marks: Optional[int] = None
+    status: Optional[str] = None
+
+
+class AssignCandidatesRequest(BaseModel):
+    user_ids: List[str]
+
+
+def _is_candidate_assigned(db: Session, user_id: str, exam_id: str) -> bool:
+    return (
+        db.query(Candidate)
+        .filter(Candidate.user_id == user_id, Candidate.exam_id == exam_id)
+        .first()
+        is not None
+    )
+
+
+def _serialize_exam(db: Session, e: Examination) -> ExamOut:
+    q_count = db.query(Question).filter(Question.exam_id == e.id).count()
+    c_count = db.query(Candidate).filter(Candidate.exam_id == e.id).count()
+    return ExamOut(
+        id=e.id,
+        exam_code=e.exam_code,
+        title=e.title,
+        subject=e.subject,
+        start_time=e.start_time,
+        end_time=e.end_time,
+        duration_minutes=e.duration_minutes,
+        total_marks=e.total_marks,
+        passing_marks=e.passing_marks,
+        status=e.status,
+        created_by_id=e.created_by_id,
+        created_at=e.created_at,
+        question_count=q_count,
+        candidate_count=c_count,
+    )
+
+
 @router.get("/", response_model=List[ExamOut])
-def get_all_exams(db: Session = Depends(get_db)):
-    exams = db.query(Examination).all()
-    out = []
-    for e in exams:
-        q_count = db.query(Question).filter(Question.exam_id == e.id).count()
-        c_count = db.query(Candidate).filter(Candidate.exam_id == e.id).count()
-        out.append(ExamOut(
-            id=e.id,
-            exam_code=e.exam_code,
-            title=e.title,
-            subject=e.subject,
-            start_time=e.start_time,
-            end_time=e.end_time,
-            duration_minutes=e.duration_minutes,
-            total_marks=e.total_marks,
-            passing_marks=e.passing_marks,
-            status=e.status,
-            created_by_id=e.created_by_id,
-            created_at=e.created_at,
-            question_count=q_count,
-            candidate_count=c_count
-        ))
-    return out
+def get_all_exams(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Candidates see ONLY examinations assigned to them. Staff see all examinations."""
+    if current_user.role == "Candidate":
+        assigned_ids = [
+            row.exam_id
+            for row in db.query(Candidate.exam_id).filter(Candidate.user_id == current_user.id).all()
+        ]
+        exams = (
+            db.query(Examination).filter(Examination.id.in_(assigned_ids)).all()
+            if assigned_ids
+            else []
+        )
+    else:
+        exams = db.query(Examination).all()
+
+    return [_serialize_exam(db, e) for e in exams]
+
 
 @router.post("/create-with-questions")
 async def create_exam_with_questions(
     data: ExamWithQuestionsCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_roles(*EXAM_CREATORS_WITH_QUESTIONS)),
 ):
-    """
-    Creates an examination with full question bank, cryptographically seals the question paper,
-    and automatically anchors the paper hash onto the immutable blockchain ledger.
-    """
     existing = db.query(Examination).filter(Examination.exam_code == data.exam_code).first()
     if existing:
         raise HTTPException(status_code=400, detail="Exam code already exists")
@@ -68,26 +127,23 @@ async def create_exam_with_questions(
         total_marks=data.total_marks,
         passing_marks=data.passing_marks,
         status="SCHEDULED",
-        created_by_id=current_user.id
+        created_by_id=current_user.id,
     )
     db.add(exam)
     db.flush()
 
-    # Add questions
     for q_in in data.questions:
-        q = Question(
+        db.add(Question(
             exam_id=exam.id,
             question_text=q_in.question_text,
             question_type=q_in.question_type,
             options_json=json.dumps(q_in.options),
             correct_answer=q_in.correct_answer,
             marks=q_in.marks,
-            difficulty=q_in.difficulty
-        )
-        db.add(q)
+            difficulty=q_in.difficulty,
+        ))
     db.flush()
 
-    # Generate cryptographic question paper package
     paper_code = f"QP-2026-{exam.exam_code.replace(' ', '-').upper()}"
     watermark_tag = f"SEALED-CHAIN-VAULT-{exam.id[:8].upper()}"
     canonical_paper_content = f"{exam.exam_code}:{paper_code}:{len(data.questions)}:{data.total_marks}:{now.isoformat()}"
@@ -102,12 +158,11 @@ async def create_exam_with_questions(
         max_allowed_downloads=5,
         status="ENCRYPTED",
         file_uri=f"https://vault.examsentinel.internal/secure-papers/{exam.id}.enc",
-        created_by_id=current_user.id
+        created_by_id=current_user.id,
     )
     db.add(qp)
     db.flush()
 
-    # Anchor question paper to blockchain ledger
     paper_event_uuid = f"PAPER-SEAL-{uuid.uuid4().hex[:12].upper()}"
     b_record = BlockchainService.anchor_generic_event(
         db=db,
@@ -115,7 +170,7 @@ async def create_exam_with_questions(
         event_type="QUESTION_PAPER_SEALED",
         user_id=current_user.id,
         record_hash=encryption_hash,
-        metadata_uri=f"ipfs://exam-vault/{paper_code}"
+        metadata_uri=f"ipfs://exam-vault/{paper_code}",
     )
 
     db.commit()
@@ -131,12 +186,21 @@ async def create_exam_with_questions(
         "encryption_hash": encryption_hash,
         "blockchain_tx_hash": b_record.transaction_hash,
         "block_number": b_record.block_number,
-        "message": f"Examination '{exam.title}' deployed and sealed to blockchain audit ledger."
+        "message": f"Examination '{exam.title}' deployed and sealed to blockchain audit ledger.",
     }
 
+
 @router.get("/submissions/my", response_model=List[ExamSubmissionOut])
-def get_my_exam_submissions(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    subs = db.query(ExamSubmission).filter(ExamSubmission.candidate_id == current_user.id).order_by(ExamSubmission.created_at.desc()).all()
+def get_my_exam_submissions(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    subs = (
+        db.query(ExamSubmission)
+        .filter(ExamSubmission.candidate_id == current_user.id)
+        .order_by(ExamSubmission.created_at.desc())
+        .all()
+    )
     results = []
     for s in subs:
         exam = db.query(Examination).filter(Examination.id == s.exam_id).first()
@@ -159,12 +223,17 @@ def get_my_exam_submissions(db: Session = Depends(get_db), current_user: User = 
             is_blockchain_anchored=s.is_blockchain_anchored,
             blockchain_tx_hash=s.blockchain_tx_hash,
             blockchain_block_number=s.blockchain_block_number,
-            created_at=s.created_at
+            created_at=s.created_at,
         ))
     return results
 
+
 @router.get("/submissions/all", response_model=List[ExamSubmissionOut])
-def get_all_exam_submissions(limit: int = 50, db: Session = Depends(get_db)):
+def get_all_exam_submissions(
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*SUBMISSION_AUDITORS)),
+):
     subs = db.query(ExamSubmission).order_by(ExamSubmission.created_at.desc()).limit(limit).all()
     results = []
     for s in subs:
@@ -189,26 +258,391 @@ def get_all_exam_submissions(limit: int = 50, db: Session = Depends(get_db)):
             is_blockchain_anchored=s.is_blockchain_anchored,
             blockchain_tx_hash=s.blockchain_tx_hash,
             blockchain_block_number=s.blockchain_block_number,
-            created_at=s.created_at
+            created_at=s.created_at,
         ))
     return results
 
+
 @router.get("/submissions/verify/{certificate_uuid}", response_model=CertificateVerificationResponse)
-def verify_certificate_on_blockchain(certificate_uuid: str, db: Session = Depends(get_db)):
+def verify_certificate_on_blockchain(
+    certificate_uuid: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role == "Candidate":
+        sub = db.query(ExamSubmission).filter(ExamSubmission.certificate_uuid == certificate_uuid).first()
+        if sub and sub.candidate_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Candidates can only verify their own certificates.",
+            )
     return BlockchainService.verify_submission_certificate(db, certificate_uuid)
 
+
 @router.post("/submissions/{submission_uuid}/tamper-demo")
-def demonstrate_submission_tampering(submission_uuid: str, db: Session = Depends(get_db)):
+def demonstrate_submission_tampering(
+    submission_uuid: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*TAMPER_TESTERS)),
+):
     try:
         return BlockchainService.simulate_submission_tamper(db, submission_uuid)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
+
+@router.get("/papers/vault", response_model=List[QuestionPaperOut])
+def list_question_papers(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_READERS)),
+):
+    """Restricted: Candidates and Invigilators cannot access question paper metadata."""
+    return db.query(QuestionPaper).all()
+
+
+@router.post("/papers", response_model=QuestionPaperOut)
+def create_question_paper(
+    data: QuestionPaperCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    """Question Paper Manager / Super Admin only: create a new draft question paper."""
+    exam = db.query(Examination).filter(Examination.id == data.exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    if db.query(QuestionPaper).filter(QuestionPaper.paper_code == data.paper_code).first():
+        raise HTTPException(status_code=400, detail="Question paper code already exists")
+
+    raw = f"{data.exam_id}:{data.paper_code}:{data.watermark_tag}:{datetime.now(timezone.utc).isoformat()}"
+    enc_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    qp = QuestionPaper(
+        exam_id=data.exam_id,
+        paper_code=data.paper_code,
+        encryption_hash=enc_hash,
+        watermark_tag=data.watermark_tag,
+        download_count=0,
+        max_allowed_downloads=data.max_allowed_downloads,
+        status="DRAFT",
+        file_uri=data.file_uri or "",
+        created_by_id=current_user.id,
+    )
+    db.add(qp)
+    db.commit()
+    db.refresh(qp)
+    return qp
+
+
+@router.post("/papers/{paper_id}/seal")
+def seal_question_paper(
+    paper_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    """Question Paper Manager / Super Admin only: compute canonical hash and anchor to blockchain."""
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question Paper not found")
+
+    questions = db.query(Question).filter(Question.exam_id == qp.exam_id).order_by(Question.id).all()
+    payload = json.dumps(
+        {
+            "paper_code": qp.paper_code,
+            "exam_id": qp.exam_id,
+            "watermark_tag": qp.watermark_tag,
+            "questions": [
+                {"id": q.id, "text": q.question_text, "marks": q.marks} for q in questions
+            ],
+        },
+        sort_keys=True,
+    )
+    seal_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    qp.encryption_hash = seal_hash
+    qp.status = "ENCRYPTED"
+
+    event_uuid = f"PAPER-SEAL-{uuid.uuid4().hex[:12].upper()}"
+    b_record = BlockchainService.anchor_generic_event(
+        db=db,
+        event_uuid=event_uuid,
+        event_type="QUESTION_PAPER_SEALED",
+        user_id=current_user.id,
+        record_hash=seal_hash,
+        metadata_uri=f"ipfs://exam-vault/{qp.paper_code}",
+    )
+    db.commit()
+    db.refresh(qp)
+    return {
+        "success": True,
+        "paper_id": qp.id,
+        "paper_code": qp.paper_code,
+        "status": qp.status,
+        "encryption_hash": seal_hash,
+        "event_uuid": event_uuid,
+        "blockchain_tx_hash": b_record.transaction_hash,
+        "block_number": b_record.block_number,
+    }
+
+
+@router.get("/papers/{paper_id}/access-history")
+def get_question_paper_access_history(
+    paper_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Super Admin", "Question Paper Manager", "Security Analyst")),
+):
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question Paper not found")
+
+    events = (
+        db.query(ActivityEvent)
+        .filter(
+            ActivityEvent.resource_type == "QUESTION_PAPER",
+            ActivityEvent.resource_id == qp.paper_code,
+        )
+        .order_by(ActivityEvent.timestamp.desc())
+        .limit(50)
+        .all()
+    )
+    out = []
+    for ev in events:
+        actor = db.query(User).filter(User.id == ev.user_id).first()
+        out.append({
+            "event_uuid": ev.event_uuid,
+            "event_type": ev.event_type,
+            "severity": ev.severity,
+            "user_id": ev.user_id,
+            "user_name": actor.full_name if actor else "Unknown",
+            "user_email": actor.email if actor else "",
+            "ip_address": ev.ip_address,
+            "is_blockchain_anchored": ev.is_blockchain_anchored,
+            "timestamp": ev.timestamp,
+        })
+    return out
+
+
+@router.post("/papers/access/{paper_id}")
+async def access_question_paper(
+    paper_id: str,
+    action: str = "VIEW",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_READERS)),
+):
+    if action.upper() == "DOWNLOAD" and current_user.role not in PAPER_MANAGERS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Question Paper Managers or Super Admins may download encrypted papers.",
+        )
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question Paper not found")
+
+    if qp.status == "COMPROMISED_LOCK":
+        raise HTTPException(status_code=403, detail="Question Paper is currently locked under emergency security quarantine")
+
+    event_type = "QP_DOWNLOAD" if action.upper() == "DOWNLOAD" else "QP_VIEW"
+    if action.upper() == "DOWNLOAD":
+        qp.download_count += 1
+        db.commit()
+
+    await ActivityService.log_and_process_activity(
+        db=db,
+        user_id=current_user.id,
+        event_type=event_type,
+        resource_type="QUESTION_PAPER",
+        resource_id=qp.paper_code,
+        payload={
+            "paper_code": qp.paper_code,
+            "action": action,
+            "watermark_tag": qp.watermark_tag,
+            "download_count": qp.download_count,
+        },
+    )
+
+    questions = db.query(Question).filter(Question.exam_id == qp.exam_id).all()
+    if questions:
+        content = "\n".join(f"{i+1}. {q.question_text} ({q.marks} marks)" for i, q in enumerate(questions))
+    else:
+        content = "No questions attached to this paper yet."
+
+    return {
+        "success": True,
+        "paper_code": qp.paper_code,
+        "status": qp.status,
+        "watermark": f"{qp.watermark_tag} | ACCESSED_BY_{current_user.email} | TS_{datetime.now(timezone.utc).isoformat()}",
+        "decrypted_content": content,
+        "message": f"Secure question paper {action} granted under active multi-agent surveillance.",
+    }
+
+
+@router.post("/{exam_id}/questions")
+def add_question_to_exam(
+    exam_id: str,
+    data: QuestionCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    q = Question(
+        exam_id=exam.id,
+        question_text=data.question_text,
+        question_type=data.question_type,
+        options_json=data.options_json,
+        correct_answer=data.correct_answer,
+        marks=data.marks,
+        difficulty=data.difficulty,
+    )
+    db.add(q)
+    db.commit()
+    db.refresh(q)
+    return {
+        "id": q.id,
+        "exam_id": q.exam_id,
+        "question_text": q.question_text,
+        "question_type": q.question_type,
+        "options_json": q.options_json,
+        "marks": q.marks,
+        "difficulty": q.difficulty,
+    }
+
+
+@router.put("/questions/{question_id}")
+def update_question(
+    question_id: str,
+    data: QuestionUpdateInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
+):
+    q = db.query(Question).filter(Question.id == question_id).first()
+    if not q:
+        raise HTTPException(status_code=404, detail="Question not found")
+    if data.question_text is not None:
+        q.question_text = data.question_text
+    if data.question_type is not None:
+        q.question_type = data.question_type
+    if data.options is not None:
+        q.options_json = json.dumps(data.options)
+    if data.correct_answer is not None:
+        q.correct_answer = data.correct_answer
+    if data.marks is not None:
+        q.marks = data.marks
+    if data.difficulty is not None:
+        q.difficulty = data.difficulty
+    db.commit()
+    db.refresh(q)
+    return {
+        "id": q.id,
+        "exam_id": q.exam_id,
+        "question_text": q.question_text,
+        "marks": q.marks,
+        "difficulty": q.difficulty,
+    }
+
+
+@router.put("/{exam_id}/schedule", response_model=ExamOut)
+def update_exam_schedule(
+    exam_id: str,
+    data: ExamScheduleUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*EXAM_SCHEDULERS)),
+):
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    if data.start_time is not None:
+        exam.start_time = data.start_time
+    if data.end_time is not None:
+        exam.end_time = data.end_time
+    if data.duration_minutes is not None:
+        exam.duration_minutes = data.duration_minutes
+    if data.total_marks is not None:
+        exam.total_marks = data.total_marks
+    if data.passing_marks is not None:
+        exam.passing_marks = data.passing_marks
+    if data.status is not None:
+        exam.status = data.status
+    db.commit()
+    db.refresh(exam)
+    return _serialize_exam(db, exam)
+
+
+@router.post("/{exam_id}/assign-candidates")
+def assign_candidates_to_exam(
+    exam_id: str,
+    req: AssignCandidatesRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*EXAM_SCHEDULERS)),
+):
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+
+    assigned = []
+    skipped = []
+    for uid in req.user_ids:
+        user = db.query(User).filter(User.id == uid, User.role == "Candidate").first()
+        if not user:
+            skipped.append({"user_id": uid, "reason": "User not found or not a Candidate"})
+            continue
+        if _is_candidate_assigned(db, uid, exam.id):
+            skipped.append({"user_id": uid, "reason": "Already assigned"})
+            continue
+        enrollment_no = f"ENR-{exam.exam_code.split('-')[-1]}-{uuid.uuid4().hex[:6].upper()}"
+        cand = Candidate(
+            user_id=uid,
+            enrollment_no=enrollment_no,
+            exam_id=exam.id,
+            seat_number=f"S-{uuid.uuid4().hex[:3].upper()}",
+            status="REGISTERED",
+        )
+        db.add(cand)
+        assigned.append({"user_id": uid, "email": user.email, "enrollment_no": enrollment_no})
+
+    db.commit()
+    return {"exam_id": exam.id, "assigned": assigned, "skipped": skipped}
+
+
+@router.get("/{exam_id}/candidates")
+def list_exam_candidates(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Super Admin", "Exam Admin", "Invigilator", "Security Analyst")),
+):
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    rows = db.query(Candidate).filter(Candidate.exam_id == exam.id).all()
+    out = []
+    for r in rows:
+        u = db.query(User).filter(User.id == r.user_id).first()
+        out.append({
+            "id": r.id,
+            "user_id": r.user_id,
+            "full_name": u.full_name if u else "Unknown",
+            "email": u.email if u else "",
+            "enrollment_no": r.enrollment_no,
+            "seat_number": r.seat_number,
+            "status": r.status,
+        })
+    return out
+
+
 @router.get("/{exam_id}/questions-public", response_model=List[ExamQuestionPublic])
-def get_public_exam_questions(exam_id: str, db: Session = Depends(get_db)):
+def get_public_exam_questions(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Super Admin", "Question Paper Manager", "Exam Admin", "Security Analyst", "Candidate")),
+):
     exam = db.query(Examination).filter((Examination.id == exam_id) | (Examination.exam_code == exam_id)).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Exam not found")
+
+    if current_user.role == "Candidate" and not _is_candidate_assigned(db, current_user.id, exam.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this examination.",
+        )
 
     questions = db.query(Question).filter(Question.exam_id == exam.id).all()
     out = []
@@ -223,30 +657,32 @@ def get_public_exam_questions(exam_id: str, db: Session = Depends(get_db)):
             question_type=q.question_type,
             options=opts,
             marks=q.marks,
-            difficulty=q.difficulty
+            difficulty=q.difficulty,
         ))
     return out
+
 
 @router.post("/{exam_id}/submit", response_model=ExamSubmissionOut)
 async def submit_candidate_exam(
     exam_id: str,
     req: ExamSubmissionRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_roles("Candidate", "Super Admin")),
 ):
-    """
-    Submits candidate exam answers, auto-grades against question bank, computes cryptographic
-    submission hash, and anchors the candidate credential to the blockchain audit ledger.
-    """
     exam = db.query(Examination).filter((Examination.id == exam_id) | (Examination.exam_code == exam_id)).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Exam not found")
+
+    if current_user.role == "Candidate" and not _is_candidate_assigned(db, current_user.id, exam.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to submit responses for this examination.",
+        )
 
     questions = db.query(Question).filter(Question.exam_id == exam.id).all()
     if not questions:
         raise HTTPException(status_code=400, detail="Exam has no questions to evaluate")
 
-    # Evaluate answers
     score = 0.0
     total_marks = 0.0
     breakdown: List[QuestionResultDetail] = []
@@ -268,13 +704,12 @@ async def submit_candidate_exam(
             correct_option=q.correct_answer or "",
             is_correct=is_correct,
             marks_earned=marks_earned,
-            max_marks=q.marks
+            max_marks=q.marks,
         ))
 
     percentage = round((score / total_marks * 100), 2) if total_marks > 0 else 0.0
     passed = score >= exam.passing_marks
 
-    # Compute Grade
     if percentage >= 90:
         grade = "A+"
     elif percentage >= 80:
@@ -292,27 +727,24 @@ async def submit_candidate_exam(
     certificate_uuid = f"CERT-2026-{uuid.uuid4().hex[:8].upper()}"
     answers_json_str = json.dumps(req.answers, sort_keys=True)
 
-    # Compute canonical submission hash
     submission_hash = BlockchainService.compute_submission_hash(
         submission_uuid=submission_uuid,
         candidate_email=current_user.email,
         exam_code=exam.exam_code,
         score=score,
         grade=grade,
-        answers_json=answers_json_str
+        answers_json=answers_json_str,
     )
 
-    # Anchor to Blockchain Audit Ledger
     b_record = BlockchainService.anchor_generic_event(
         db=db,
         event_uuid=submission_uuid,
         event_type="CANDIDATE_EXAM_SUBMISSION",
         user_id=current_user.id,
         record_hash=submission_hash,
-        metadata_uri=f"ipfs://certificates/{certificate_uuid}"
+        metadata_uri=f"ipfs://certificates/{certificate_uuid}",
     )
 
-    # Save ExamSubmission in DB
     submission = ExamSubmission(
         submission_uuid=submission_uuid,
         exam_id=exam.id,
@@ -329,13 +761,16 @@ async def submit_candidate_exam(
         blockchain_tx_hash=b_record.transaction_hash,
         blockchain_block_number=b_record.block_number,
         certificate_uuid=certificate_uuid,
-        created_at=datetime.now(timezone.utc)
+        created_at=datetime.now(timezone.utc),
     )
     db.add(submission)
+
+    # Mark candidate row as SUBMITTED if present
+    cand_row = db.query(Candidate).filter(Candidate.user_id == current_user.id, Candidate.exam_id == exam.id).first()
+    if cand_row:
+        cand_row.status = "SUBMITTED"
     db.commit()
 
-    # Log telemetry for Multi-Agent Surveillance
-    severity = "HIGH" if req.tab_switches >= 3 else ("MEDIUM" if req.tab_switches > 0 else "INFO")
     await ActivityService.log_and_process_activity(
         db=db,
         user_id=current_user.id,
@@ -351,8 +786,8 @@ async def submit_candidate_exam(
             "tab_switches": req.tab_switches,
             "certificate_uuid": certificate_uuid,
             "blockchain_tx_hash": b_record.transaction_hash,
-            "block_number": b_record.block_number
-        }
+            "block_number": b_record.block_number,
+        },
     )
 
     return ExamSubmissionOut(
@@ -375,36 +810,28 @@ async def submit_candidate_exam(
         blockchain_tx_hash=submission.blockchain_tx_hash,
         blockchain_block_number=submission.blockchain_block_number,
         created_at=submission.created_at,
-        results_breakdown=breakdown
+        results_breakdown=breakdown,
     )
 
+
 @router.get("/{exam_id}")
-def get_exam_detail(exam_id: str, db: Session = Depends(get_db)):
+def get_exam_detail(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     exam = db.query(Examination).filter(Examination.id == exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Exam not found")
-    
-    questions = db.query(Question).filter(Question.exam_id == exam.id).all()
-    questions_data = []
-    for q in questions:
-        opts = []
-        try:
-            opts = json.loads(q.options_json) if q.options_json else []
-        except Exception:
-            opts = []
-        questions_data.append({
-            "id": q.id,
-            "question_text": q.question_text,
-            "question_type": q.question_type,
-            "options": opts,
-            "marks": q.marks,
-            "difficulty": q.difficulty
-        })
 
-    papers = db.query(QuestionPaper).filter(QuestionPaper.exam_id == exam.id).all()
+    if current_user.role == "Candidate" and not _is_candidate_assigned(db, current_user.id, exam.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to view this examination.",
+        )
+
     candidates = db.query(Candidate).filter(Candidate.exam_id == exam.id).all()
-
-    return {
+    payload: Dict[str, Any] = {
         "id": exam.id,
         "exam_code": exam.exam_code,
         "title": exam.title,
@@ -415,8 +842,26 @@ def get_exam_detail(exam_id: str, db: Session = Depends(get_db)):
         "total_marks": exam.total_marks,
         "passing_marks": exam.passing_marks,
         "status": exam.status,
-        "questions": questions_data,
-        "question_papers": [
+        "candidate_count": len(candidates),
+    }
+
+    # Only authorized staff see question bank & sealed question paper metadata
+    if current_user.role in PAPER_READERS:
+        questions = db.query(Question).filter(Question.exam_id == exam.id).all()
+        payload["questions"] = [
+            {
+                "id": q.id,
+                "question_text": q.question_text,
+                "question_type": q.question_type,
+                "options": json.loads(q.options_json) if q.options_json else [],
+                "marks": q.marks,
+                "difficulty": q.difficulty,
+                "correct_answer": q.correct_answer if current_user.role in PAPER_MANAGERS else None,
+            }
+            for q in questions
+        ]
+        papers = db.query(QuestionPaper).filter(QuestionPaper.exam_id == exam.id).all()
+        payload["question_papers"] = [
             {
                 "id": p.id,
                 "paper_code": p.paper_code,
@@ -424,14 +869,20 @@ def get_exam_detail(exam_id: str, db: Session = Depends(get_db)):
                 "watermark_tag": p.watermark_tag,
                 "status": p.status,
                 "download_count": p.download_count,
-                "max_allowed_downloads": p.max_allowed_downloads
-            } for p in papers
-        ],
-        "candidate_count": len(candidates)
-    }
+                "max_allowed_downloads": p.max_allowed_downloads,
+            }
+            for p in papers
+        ]
+
+    return payload
+
 
 @router.post("/", response_model=ExamOut)
-def create_exam(exam_in: ExamCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def create_exam(
+    exam_in: ExamCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*EXAM_SCHEDULERS)),
+):
     existing = db.query(Examination).filter(Examination.exam_code == exam_in.exam_code).first()
     if existing:
         raise HTTPException(status_code=400, detail="Exam code already exists")
@@ -446,75 +897,22 @@ def create_exam(exam_in: ExamCreate, db: Session = Depends(get_db), current_user
         total_marks=exam_in.total_marks,
         passing_marks=exam_in.passing_marks,
         status=exam_in.status,
-        created_by_id=current_user.id
+        created_by_id=current_user.id,
     )
     db.add(exam)
     db.commit()
     db.refresh(exam)
-    return exam
+    return _serialize_exam(db, exam)
 
-@router.get("/papers/vault", response_model=List[QuestionPaperOut])
-def list_question_papers(db: Session = Depends(get_db)):
-    return db.query(QuestionPaper).all()
-
-@router.post("/papers/access/{paper_id}")
-async def access_question_paper(
-    paper_id: str,
-    action: str = "VIEW", # VIEW or DOWNLOAD
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
-    if not qp:
-        raise HTTPException(status_code=404, detail="Question Paper not found")
-    
-    if qp.status == "COMPROMISED_LOCK":
-        raise HTTPException(status_code=403, detail="Question Paper is currently locked under emergency security quarantine")
-
-    event_type = "QP_DOWNLOAD" if action.upper() == "DOWNLOAD" else "QP_VIEW"
-    if action.upper() == "DOWNLOAD":
-        qp.download_count += 1
-        db.commit()
-
-    # Log telemetry and run multi-agent security analysis
-    await ActivityService.log_and_process_activity(
-        db=db,
-        user_id=current_user.id,
-        event_type=event_type,
-        resource_type="QUESTION_PAPER",
-        resource_id=qp.paper_code,
-        payload={
-            "paper_code": qp.paper_code,
-            "action": action,
-            "watermark_tag": qp.watermark_tag,
-            "download_count": qp.download_count
-        }
-    )
-
-    sample_questions = [
-        "1. Explain the Byzantine Generals Problem in asynchronous consensus systems.",
-        "2. Formulate the Isolation Forest algorithm anomaly score equation.",
-        "3. Describe MITRE ATT&CK insider threat vector T1567 Exfiltration Over Web Service.",
-        "4. Calculate SHA-256 Merkle root verification path for 8 leaf transaction blocks."
-    ]
-
-    return {
-        "success": True,
-        "paper_code": qp.paper_code,
-        "status": qp.status,
-        "watermark": f"{qp.watermark_tag} | ACCESSED_BY_{current_user.email} | TS_{datetime.now(timezone.utc).isoformat()}",
-        "decrypted_content": "\n".join(sample_questions),
-        "message": f"Secure question paper {action} granted under active multi-agent surveillance."
-    }
 
 @router.get("/sessions/live")
-def get_live_exam_sessions(db: Session = Depends(get_db)):
-    """
-    Returns live candidate proctoring sessions with biometric and telemetry statuses.
-    """
-    candidates = db.query(User).filter(User.role.in_(["Candidate", "Invigilator"])).all()
+def get_live_exam_sessions(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*PROCTORS)),
+):
+    candidates = db.query(User).filter(User.role == "Candidate").all()
     sessions = []
-    
+
     statuses = ["ACTIVE_CLEAN", "ACTIVE_CLEAN", "WARNING_MULTIPLE_DISPLAYS", "ACTIVE_CLEAN", "FLAGGED_ANOMALY"]
     for i, c in enumerate(candidates):
         st = statuses[i % len(statuses)]
@@ -531,17 +929,18 @@ def get_live_exam_sessions(db: Session = Depends(get_db)):
             "risk_score": 85 if "FLAGGED" in st else (45 if "WARNING" in st else 12),
             "webcam_status": "ONLINE_VERIFIED",
             "tab_switches": 4 if "FLAGGED" in st else (1 if "WARNING" in st else 0),
-            "started_at": datetime.now(timezone.utc).strftime("%H:%M:%S")
+            "started_at": datetime.now(timezone.utc).strftime("%H:%M:%S"),
         })
 
     return sessions
 
+
 @router.post("/sessions/{session_id}/proctor-action")
 async def take_proctor_action(
     session_id: str,
-    action: str, # "WARN", "TERMINATE", "CLEAR"
+    action: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_roles(*PROCTORS)),
 ):
     await ActivityService.log_and_process_activity(
         db=db,
@@ -549,11 +948,11 @@ async def take_proctor_action(
         event_type=f"PROCTOR_{action.upper()}",
         resource_type="EXAM_SESSION",
         resource_id=session_id,
-        payload={"action": action, "invigilator": current_user.email}
+        payload={"action": action, "invigilator": current_user.email},
     )
     return {
         "success": True,
         "session_id": session_id,
         "action": action,
-        "message": f"Proctor action '{action}' executed and logged to blockchain audit ledger."
+        "message": f"Proctor action '{action}' executed and logged to blockchain audit ledger.",
     }

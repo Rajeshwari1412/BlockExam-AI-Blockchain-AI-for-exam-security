@@ -12,6 +12,7 @@ import {
   Copy
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { ExamSubmissionOut, CertificateVerificationResponse } from '../../types';
 
 interface CandidateCredentialsTableProps {
@@ -19,6 +20,13 @@ interface CandidateCredentialsTableProps {
 }
 
 export const CandidateCredentialsTable: React.FC<CandidateCredentialsTableProps> = ({ onVerifyOnChain }) => {
+  const { user } = useAuth();
+  const isCandidate = user?.role === 'Candidate';
+  const canTamperTest =
+    user?.role === 'Super Admin' ||
+    user?.role === 'Security Analyst' ||
+    user?.role === 'Exam Admin';
+
   const [submissions, setSubmissions] = useState<ExamSubmissionOut[]>([]);
   const [searchUuid, setSearchUuid] = useState<string>('');
   const [verificationResult, setVerificationResult] = useState<CertificateVerificationResponse | null>(null);
@@ -31,7 +39,7 @@ export const CandidateCredentialsTable: React.FC<CandidateCredentialsTableProps>
   const loadSubmissions = async () => {
     setIsLoading(true);
     try {
-      const data = await api.getAllSubmissions();
+      const data = isCandidate ? await api.getMySubmissions() : await api.getAllSubmissions();
       setSubmissions(data);
     } catch (err) {
       console.error('Failed to load candidate submissions', err);
@@ -42,7 +50,7 @@ export const CandidateCredentialsTable: React.FC<CandidateCredentialsTableProps>
 
   useEffect(() => {
     loadSubmissions();
-  }, []);
+  }, [isCandidate]);
 
   const handleVerify = async (uuidToVerify?: string) => {
     const target = (uuidToVerify || searchUuid).trim();
@@ -271,15 +279,17 @@ export const CandidateCredentialsTable: React.FC<CandidateCredentialsTableProps>
                       >
                         Verify
                       </button>
-                      <button
-                        onClick={() => handleTamperDemo(sub)}
-                        disabled={tamperingId === sub.submission_uuid}
-                        className="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-600/60 text-rose-300 text-[11px] font-bold transition-all flex items-center gap-1"
-                        title="Test insider tampering: Alter score in database and watch blockchain catch it!"
-                      >
-                        <Flame className="h-3 w-3" />
-                        <span>Tamper Test</span>
-                      </button>
+                      {canTamperTest && (
+                        <button
+                          onClick={() => handleTamperDemo(sub)}
+                          disabled={tamperingId === sub.submission_uuid}
+                          className="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-600/60 text-rose-300 text-[11px] font-bold transition-all flex items-center gap-1"
+                          title="Test insider tampering: Alter score in database and watch blockchain catch it!"
+                        >
+                          <Flame className="h-3 w-3" />
+                          <span>Tamper Test</span>
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

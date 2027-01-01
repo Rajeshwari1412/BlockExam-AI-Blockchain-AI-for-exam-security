@@ -207,8 +207,53 @@ export const api = {
     const res = await apiClient.get('/exams/papers/vault');
     return res.data;
   },
+  createQuestionPaper: async (data: {
+    exam_id: string;
+    paper_code: string;
+    watermark_tag: string;
+    max_allowed_downloads?: number;
+  }): Promise<QuestionPaper> => {
+    const res = await apiClient.post('/exams/papers', data);
+    return res.data;
+  },
+  sealQuestionPaper: async (paperId: string) => {
+    const res = await apiClient.post(`/exams/papers/${paperId}/seal`);
+    return res.data;
+  },
+  getQuestionPaperAccessHistory: async (paperId: string) => {
+    const res = await apiClient.get(`/exams/papers/${paperId}/access-history`);
+    return res.data;
+  },
   accessQuestionPaper: async (paperId: string, action: 'VIEW' | 'DOWNLOAD') => {
     const res = await apiClient.post(`/exams/papers/access/${paperId}?action=${action}`);
+    return res.data;
+  },
+  addQuestionToExam: async (examId: string, data: {
+    exam_id: string;
+    question_text: string;
+    question_type?: string;
+    options_json?: string;
+    correct_answer?: string;
+    marks?: number;
+    difficulty?: string;
+  }) => {
+    const res = await apiClient.post(`/exams/${examId}/questions`, data);
+    return res.data;
+  },
+  updateExamSchedule: async (examId: string, data: {
+    duration_minutes?: number;
+    passing_marks?: number;
+    status?: string;
+  }) => {
+    const res = await apiClient.put(`/exams/${examId}/schedule`, data);
+    return res.data;
+  },
+  assignCandidatesToExam: async (examId: string, userIds: string[]) => {
+    const res = await apiClient.post(`/exams/${examId}/assign-candidates`, { user_ids: userIds });
+    return res.data;
+  },
+  getExamCandidates: async (examId: string) => {
+    const res = await apiClient.get(`/exams/${examId}/candidates`);
     return res.data;
   },
   getLiveExamSessions: async () => {

@@ -37,6 +37,21 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended for security review")
     return user
 
+
+def require_roles(*allowed_roles: str):
+    """Enforces server-side Role-Based Access Control (RBAC) on FastAPI routes."""
+    def _checker(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"Access denied. Role '{current_user.role}' is not permitted for this action. "
+                    f"Allowed roles: {', '.join(allowed_roles)}"
+                ),
+            )
+        return current_user
+    return _checker
+
 @router.post("/token", response_model=Token)
 def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == form_data.username).first()

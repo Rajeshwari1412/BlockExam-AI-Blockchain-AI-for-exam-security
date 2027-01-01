@@ -82,15 +82,14 @@ Instead of relying on a single rule check or a black-box ML score, ExamSentinel 
 
 | Feature | What It Does |
 |---|---|
-| **Role-Based Access Control (RBAC)** | Supports 6 roles (`Super Admin`, `Security Analyst`, `Exam Admin`, `Question Paper Manager`, `Invigilator`, and `Candidate`) with JWT auth and password hashing via bcrypt/argon2. |
+| **Role-Based Access Control (RBAC)** | Server-side (`require_roles` in FastAPI) and UI-level permissions across 6 roles (`Super Admin`, `Security Analyst`, `Exam Admin`, `Question Paper Manager`, `Invigilator`, and `Candidate`) with JWT auth and bcrypt/argon2 password hashing. |
 | **TOTP Multi-Factor Authentication** | Generates RFC 6238 Base32 secrets, `otpauth://` URIs for Google Authenticator/Authy, and verifies 6-digit codes with constant-time comparison (`hmac.compare_digest`). |
-| **7-Agent Analysis Pipeline** | Runs monitoring, baseline comparison, ML anomaly detection, risk scoring + MITRE tagging, investigation, alerting, and blockchain auditing in sequence via `AgentOrchestrator`. |
-| **Explainable Isolation Forest ML** | Evaluates 10 features (time of day, after-hours flag, IP novelty, device novelty, velocity, failed-login burst, question paper access rate, download volume ratio, privilege weight, session duration ratio) and shows factor attribution in the UI. |
+| **7-Agent Network (React Flow)** | Interactive `@xyflow/react` node graph showing all 7 cooperative agents, animated pipeline edges, live status, average latency, and clickable run-inspection panel. |
+| **ML Threat Intelligence & XAI** | Dedicated page connected to `/api/v1/ml/status`, `/retrain`, and `/predict` with 10-feature interactive sliders, presets, and a Recharts feature-contribution breakdown. |
 | **Real-Time WebSocket Alerts** | Streams live alerts (`ws://localhost:8000/api/v1/ws`) to the SOC dashboard banner when risk exceeds the configured threshold (`AUTO_ALERT_THRESHOLD=65`). |
-| **Blockchain Audit Ledger & Merkle Proofs** | Anchors event hashes on `AuditLedger.sol` via Web3.py (with a local mock fallback for running without a live RPC node) and builds binary SHA-256 Merkle trees for batch inclusion proofs. |
-| **Interactive Tampering Sandbox** | Lets reviewers alter database records from the UI and re-verify against the anchored hash to see tamper detection in action. |
-| **Exam Terminal & Proctoring UI** | Includes exam creation, question paper vault views, a candidate exam terminal (with tab-switch tracking and hash-anchored submissions), and live proctoring views. |
-| **7-Step Threat Simulator** | Replays a realistic insider threat sequence (normal login → new device → proxy IP → after-hours access → restricted view → bulk download → role escalation) so evaluators can test the entire system quickly. |
+| **Blockchain Audit Ledger & Merkle Proofs** | Dedicated Explorer, SHA-256 Verifier, Merkle Proof panel, and clearly labeled Tamper Sandbox backed by `AuditLedger.sol` (with local mock fallback). |
+| **Role-Separated Exam Workflow** | Question Paper Managers create/edit/seal papers and audit access history; Exam Admins schedule exams and assign candidates; Candidates see only assigned exams and their own certificates; Invigilators monitor live sessions. |
+| **Guided 7-Step Threat Simulator** | Interactive demonstration with Start, Pause, Resume, Next Step, and Reset controls replaying a realistic insider threat sequence against the live backend pipeline. |
 | **Optional LLM Forensic Copilot** | Supports Gemini (`gemini-2.5-flash` by default) or any OpenAI-compatible endpoint in `InvestigationAgent`, with automatic fallback to deterministic logic if no API key is configured. |
 
 ---
@@ -103,7 +102,7 @@ Instead of relying on a single rule check or a black-box ML score, ExamSentinel 
 | **Authentication & Security** | `python-jose` (JWT HS256), `passlib` / `bcrypt`, `argon2-cffi`, custom RFC 6238 TOTP module (`hmac`, `hashlib`, `base64`) |
 | **Machine Learning & Data** | Scikit-learn (`IsolationForest`), NumPy, Pandas, Joblib |
 | **Blockchain** | Solidity `^0.8.20`, Hardhat `2.22.2` (`@nomicfoundation/hardhat-toolbox`), Web3.py `>=6.15.0`, SHA-256 Merkle Tree |
-| **Frontend** | React 18, TypeScript, Vite 5, Tailwind CSS 3, Recharts, Axios, Lucide React |
+| **Frontend** | React 18, TypeScript, Vite 5, Tailwind CSS 3, React Flow (`@xyflow/react`), Recharts, Axios, Lucide React |
 | **Database** | SQLite (default local fallback), PostgreSQL 16 (via Docker Compose / `DATABASE_URL`) |
 | **Real-Time & HTTP** | WebSockets, `httpx` |
 | **Testing & CI/CD** | Pytest, `pytest-asyncio`, Docker & Docker Compose, GitHub Actions (`ci.yml`) |
@@ -194,7 +193,7 @@ BlockExam-AI-Blockchain-AI-for-exam-security/
 │   │   ├── models/                 # SQLAlchemy ORM models
 │   │   ├── schemas/                # Pydantic v2 request/response schemas
 │   │   └── services/               # activity, blockchain, incident, and simulator services
-│   └── tests/                      # 15 pytest tests (agents, auth, exams/blockchain, ML, Merkle/MFA/AI)
+│   └── tests/                      # 19 pytest tests (agents, auth, exams/blockchain, ML, Merkle/MFA/AI, RBAC)
 ├── blockchain/
 │   ├── hardhat.config.js
 │   ├── package.json
@@ -217,8 +216,9 @@ BlockExam-AI-Blockchain-AI-for-exam-security/
         │   ├── incidents/          # AnalystActionModal, EvidenceViewer, ForensicReportModal, IncidentTimeline
         │   ├── layout/             # Navbar, Sidebar, LiveAlertBanner, MFASetupModal, GuideModal
         │   └── simulator/          # ScenarioRunner, ThreatStepTimeline
-        └── pages/                  # Login, Dashboard, Activities, Agents, Exams, Incidents,
-                                    # BlockchainAudit, ThreatSimulator
+        └── pages/                  # Login, Dashboard, Activities, Agents (React Flow), ML & XAI, Exams,
+                                    # QuestionPaperVault, LiveProctoring, Incidents, BlockchainAudit,
+                                    # ThreatSimulator, UsersSecurity
 ```
 
 ---
@@ -309,16 +309,16 @@ Access points:
 
 ## Demo Accounts
 
-The backend seeds sample accounts for all six roles (with quick login support in the UI) so the app is ready to explore right after startup:
+The backend seeds sample accounts for all six roles (with quick switching in the UI). Permissions are enforced on both FastAPI endpoints (`require_roles`) and React tabs/actions:
 
-| Role | Demo Email | Password | Main Permissions |
+| Role | Demo Email | Password | Enforced Permissions |
 |---|---|---|---|
-| **Super Admin** | `superadmin@examsentinel.edu` | `Sentinel@2026` | Full system access, role management, lockdown actions |
-| **Security Analyst** | `analyst@examsentinel.edu` | `Sentinel@2026` | SOC dashboard, incident triage, quarantine controls |
-| **Exam Admin** | `examadmin@examsentinel.edu` | `Sentinel@2026` | Exam scheduling, question banks, candidate rosters |
-| **Question Paper Manager** | `qp.manager@examsentinel.edu` | `Sentinel@2026` | Question paper vault and access tracking |
-| **Invigilator** | `invigilator.alpha@examsentinel.edu` | `Sentinel@2026` | Exam session monitoring and proctoring view |
-| **Candidate** | `candidate.01@examsentinel.edu` | `Sentinel@2026` | Taking exams and viewing anchored submissions |
+| **Super Admin** | `superadmin@examsentinel.edu` | `Sentinel@2026` | Full system access across all exams, papers, users, proctoring, and security modules |
+| **Security Analyst** | `analyst@examsentinel.edu` | `Sentinel@2026` | SOC dashboard, incidents, ML/XAI, live proctoring, read-only paper vault & access history |
+| **Exam Admin** | `examadmin@examsentinel.edu` | `Sentinel@2026` | Create/schedule exams, assign candidates, view sessions, read-only vault (no download/seal) |
+| **Question Paper Manager** | `qp.manager@examsentinel.edu` | `Sentinel@2026` | Create/edit questions & papers, seal SHA-256 hashes on-chain, download, view access history |
+| **Invigilator** | `invigilator.alpha@examsentinel.edu` | `Sentinel@2026` | Monitor live exam sessions, issue warnings/terminations, view submissions (no paper vault) |
+| **Candidate** | `candidate.01@examsentinel.edu` | `Sentinel@2026` | Assigned exams only (`CS401`, `CY502`), take exam, view own certificates (403 on vault/proctoring) |
 
 ---
 
@@ -343,21 +343,22 @@ The backend seeds sample accounts for all six roles (with quick login support in
 cd backend
 python -m pytest tests -v
 ```
-Current test suite covers **15 tests** across:
+Current test suite covers **19 tests** across:
 - `test_agents.py` — orchestrator pipeline, blockchain hashing & tamper detection
 - `test_auth.py` — password hashing, JWT generation, register/login flow
 - `test_exams_blockchain.py` — seeded exams/questions, submission anchoring & verification
 - `test_ml_anomaly.py` — feature extraction, Isolation Forest prediction, risk scorer & MITRE mapping
 - `test_new_technologies.py` — Merkle tree proofs & tamper rejection, batch anchoring, RFC 6238 TOTP, MFA lifecycle API, investigation agent endpoint
+- `test_rbac_exams.py` — server-side 6-role RBAC enforcement (Candidate blocked from vault/proctoring/unassigned exams, QP Manager sealing & history, Invigilator, Exam Admin, Analyst, Super Admin)
 
-*(Verified locally: `15 passed in 9.85s`, 0 warnings after migrating schemas to Pydantic v2 `ConfigDict` / `SettingsConfigDict`.)*
+*(Verified locally: `19 passed in 11.62s`, 0 warnings after migrating schemas to Pydantic v2 `ConfigDict` / `SettingsConfigDict`.)*
 
 ### Frontend Production Build
 ```bash
 cd frontend
 npm run build
 ```
-*(Verified locally: `tsc && vite build` succeeds cleanly — 2,379 modules transformed.)*
+*(Verified locally: `tsc && vite build` succeeds cleanly — 2,414 modules transformed.)*
 
 ### Smart Contracts (Hardhat)
 ```bash
