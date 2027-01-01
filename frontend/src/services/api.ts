@@ -341,6 +341,8 @@ export const api = {
     return res.data;
   },
   updateExamSchedule: async (examId: string, data: {
+    start_time?: string;
+    end_time?: string;
     duration_minutes?: number;
     passing_marks?: number;
     status?: string;

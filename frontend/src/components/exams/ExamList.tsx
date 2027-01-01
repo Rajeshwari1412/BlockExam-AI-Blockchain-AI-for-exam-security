@@ -20,6 +20,28 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
   const canScheduleExam = role === 'Super Admin' || role === 'Exam Admin';
   const canAssignCandidates = role === 'Super Admin' || role === 'Exam Admin';
 
+  const toLocalInput = (d: Date | string) => {
+    const dt = typeof d === 'string' ? new Date(d) : d;
+    if (Number.isNaN(dt.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  };
+
+  const formatWindow = (startIso: string, endIso: string) => {
+    const s = new Date(startIso);
+    const e = new Date(endIso);
+    if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 'Schedule not set';
+    const dateOpts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+    const timeOpts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
+    const sameDay = s.toDateString() === e.toDateString();
+    return sameDay
+      ? `${s.toLocaleDateString(undefined, dateOpts)} · ${s.toLocaleTimeString(undefined, timeOpts)} – ${e.toLocaleTimeString(undefined, timeOpts)}`
+      : `${s.toLocaleDateString(undefined, dateOpts)} ${s.toLocaleTimeString(undefined, timeOpts)} → ${e.toLocaleDateString(undefined, dateOpts)} ${e.toLocaleTimeString(undefined, timeOpts)}`;
+  };
+
+  const defaultStart = new Date(Date.now() + 60 * 60000);
+  const defaultEnd = new Date(defaultStart.getTime() + 120 * 60000);
+
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
   const [scheduleSaving, setScheduleSaving] = useState(false);
@@ -28,6 +50,8 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
     exam_code: '',
     title: '',
     subject: '',
+    start_time: toLocalInput(defaultStart),
+    end_time: toLocalInput(defaultEnd),
     duration_minutes: 120,
     total_marks: 100,
     passing_marks: 40,
@@ -36,6 +60,8 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
 
   const [editScheduleExam, setEditScheduleExam] = useState<Examination | null>(null);
   const [editScheduleForm, setEditScheduleForm] = useState({
+    start_time: '',
+    end_time: '',
     duration_minutes: 120,
     passing_marks: 40,
     status: 'SCHEDULED',
@@ -56,8 +82,16 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
     setScheduleSaving(true);
     setScheduleError('');
     try {
-      const start = new Date();
-      const end = new Date(start.getTime() + (Number(scheduleForm.duration_minutes) || 120) * 60000);
+      const start = new Date(scheduleForm.start_time);
+      const end = new Date(scheduleForm.end_time);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+        setScheduleError('Please choose valid start and end date/time values.');
+        return;
+      }
+      if (end <= start) {
+        setScheduleError('End date/time must be after start date/time.');
+        return;
+      }
       await api.createExamSchedule({
         exam_code: scheduleForm.exam_code.trim(),
         title: scheduleForm.title.trim(),
@@ -70,10 +104,14 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
         status: scheduleForm.status,
       });
       setIsScheduleModalOpen(false);
+      const nextStart = new Date(Date.now() + 60 * 60000);
+      const nextEnd = new Date(nextStart.getTime() + 120 * 60000);
       setScheduleForm({
         exam_code: '',
         title: '',
         subject: '',
+        start_time: toLocalInput(nextStart),
+        end_time: toLocalInput(nextEnd),
         duration_minutes: 120,
         total_marks: 100,
         passing_marks: 40,
@@ -91,6 +129,8 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
     setEditScheduleExam(exam);
     setEditScheduleError('');
     setEditScheduleForm({
+      start_time: toLocalInput(exam.start_time),
+      end_time: toLocalInput(exam.end_time),
       duration_minutes: exam.duration_minutes,
       passing_marks: exam.passing_marks,
       status: exam.status,
@@ -103,7 +143,19 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
     setEditScheduleSaving(true);
     setEditScheduleError('');
     try {
+      const start = new Date(editScheduleForm.start_time);
+      const end = new Date(editScheduleForm.end_time);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+        setEditScheduleError('Please choose valid start and end date/time values.');
+        return;
+      }
+      if (end <= start) {
+        setEditScheduleError('End date/time must be after start date/time.');
+        return;
+      }
       await api.updateExamSchedule(editScheduleExam.id, {
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
         duration_minutes: Number(editScheduleForm.duration_minutes) || 120,
         passing_marks: Number(editScheduleForm.passing_marks) || 40,
         status: editScheduleForm.status,
@@ -248,6 +300,10 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
               </div>
 
               <div className="pt-3 border-t border-slate-800/60 space-y-2.5">
+                <div className="text-[10.5px] font-mono text-cyan-300/90 flex items-center gap-1.5">
+                  <CalendarClock className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                  <span className="truncate">{formatWindow(exam.start_time, exam.end_time)}</span>
+                </div>
                 <div className="grid grid-cols-2 gap-2 text-xs font-mono text-slate-400">
                   <div className="flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5 text-slate-500" />
@@ -360,6 +416,28 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
                 />
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Start Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={scheduleForm.start_time}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, start_time: e.target.value })}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">End Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={scheduleForm.end_time}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, end_time: e.target.value })}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-white font-mono"
+                  />
+                </div>
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">Duration (m)</label>
@@ -431,6 +509,26 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
             </div>
             {editScheduleError && <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">{editScheduleError}</div>}
             <form onSubmit={handleSaveEditSchedule} className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Start Date &amp; Time</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={editScheduleForm.start_time}
+                  onChange={(e) => setEditScheduleForm({ ...editScheduleForm, start_time: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">End Date &amp; Time</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={editScheduleForm.end_time}
+                  onChange={(e) => setEditScheduleForm({ ...editScheduleForm, end_time: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">Duration (min)</label>
