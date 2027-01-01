@@ -1,6 +1,6 @@
 from typing import Optional, Dict, Any, List
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class ActivityEventCreate(BaseModel):
     user_id: str
@@ -34,8 +34,7 @@ class ActivityEventOut(BaseModel):
     user_name: Optional[str] = None
     user_role: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class BehaviorProfileOut(BaseModel):
     user_id: str

@@ -1,6 +1,6 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from app.schemas.activity import ActivityEventOut
 
 class SecurityAlertOut(BaseModel):
@@ -16,8 +16,7 @@ class SecurityAlertOut(BaseModel):
     triggered_at: datetime
     user_name: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class IncidentEventOut(BaseModel):
     id: str
@@ -25,8 +24,7 @@ class IncidentEventOut(BaseModel):
     correlation_reason: str
     event: ActivityEventOut
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class SecurityIncidentOut(BaseModel):
     id: str
@@ -51,8 +49,7 @@ class SecurityIncidentOut(BaseModel):
     events: Optional[List[IncidentEventOut]] = []
     alerts: Optional[List[SecurityAlertOut]] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class IncidentActionRequest(BaseModel):
     status: Optional[str] = None # OPEN, UNDER_INVESTIGATION, CONTAINED, RESOLVED, FALSE_POSITIVE

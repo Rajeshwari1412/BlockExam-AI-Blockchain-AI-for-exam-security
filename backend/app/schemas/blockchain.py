@@ -1,6 +1,6 @@
 from typing import Optional, List
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class BlockchainRecordOut(BaseModel):
     id: str
@@ -14,8 +14,7 @@ class BlockchainRecordOut(BaseModel):
     verification_status: str
     anchored_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MerkleProofStep(BaseModel):
@@ -73,35 +72,4 @@ class AgentRunOut(BaseModel):
     execution_time_ms: float
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
-
-class MerkleProofStep(BaseModel):
-    position: str
-    hash: str
-
-
-class MerkleBatchOut(BaseModel):
-    id: str
-    batch_code: str
-    merkle_root: str
-    record_count: int
-    event_uuids: List[str]
-    block_number: int
-    transaction_hash: str
-    contract_address: str
-    created_at: datetime
-
-
-class MerkleProofResponse(BaseModel):
-    event_uuid: str
-    batch_code: str
-    merkle_root: str
-    leaf_hash: str
-    leaf_index: int
-    record_count: int
-    proof: List[MerkleProofStep]
-    is_verified: bool
-    block_number: int
-    transaction_hash: str
+    model_config = ConfigDict(from_attributes=True)

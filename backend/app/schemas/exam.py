@@ -1,6 +1,6 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class ExamBase(BaseModel):
     exam_code: str
@@ -23,8 +23,7 @@ class ExamOut(ExamBase):
     question_count: Optional[int] = 0
     candidate_count: Optional[int] = 0
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class QuestionCreate(BaseModel):
     exam_id: str
@@ -53,8 +52,7 @@ class QuestionPaperOut(BaseModel):
     status: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class CandidateCreate(BaseModel):
     user_id: str
@@ -72,8 +70,7 @@ class ExamSessionOut(BaseModel):
     status: str
     anomaly_flag: bool
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class QuestionItemInput(BaseModel):
     question_text: str
