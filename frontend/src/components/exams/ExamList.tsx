@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, Clock, FileSpreadsheet, Laptop, Plus, ShieldCheck, UserPlus, X } from 'lucide-react';
+import { Award, CalendarClock, Clock, FileSpreadsheet, Laptop, Plus, ShieldCheck, UserPlus, X } from 'lucide-react';
 import { Examination, User } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -15,17 +15,107 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
   const { user } = useAuth();
   const role = user?.role || 'Candidate';
 
-  const canCreateExam =
-    role === 'Super Admin' || role === 'Exam Admin' || role === 'Question Paper Manager';
+  const canCreateBundledPaper =
+    role === 'Super Admin' || role === 'Question Paper Manager';
+  const canScheduleExam = role === 'Super Admin' || role === 'Exam Admin';
   const canAssignCandidates = role === 'Super Admin' || role === 'Exam Admin';
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [scheduleError, setScheduleError] = useState('');
+  const [scheduleForm, setScheduleForm] = useState({
+    exam_code: '',
+    title: '',
+    subject: '',
+    duration_minutes: 120,
+    total_marks: 100,
+    passing_marks: 40,
+    status: 'SCHEDULED',
+  });
+
+  const [editScheduleExam, setEditScheduleExam] = useState<Examination | null>(null);
+  const [editScheduleForm, setEditScheduleForm] = useState({
+    duration_minutes: 120,
+    passing_marks: 40,
+    status: 'SCHEDULED',
+  });
+  const [editScheduleSaving, setEditScheduleSaving] = useState(false);
+  const [editScheduleError, setEditScheduleError] = useState('');
+
   const [assignExam, setAssignExam] = useState<Examination | null>(null);
   const [allCandidates, setAllCandidates] = useState<User[]>([]);
+  const [initialAssignedIds, setInitialAssignedIds] = useState<string[]>([]);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [assignNotice, setAssignNotice] = useState('');
   const [assignError, setAssignError] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
+
+  const handleCreateSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setScheduleSaving(true);
+    setScheduleError('');
+    try {
+      const start = new Date();
+      const end = new Date(start.getTime() + (Number(scheduleForm.duration_minutes) || 120) * 60000);
+      await api.createExamSchedule({
+        exam_code: scheduleForm.exam_code.trim(),
+        title: scheduleForm.title.trim(),
+        subject: scheduleForm.subject.trim(),
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        duration_minutes: Number(scheduleForm.duration_minutes) || 120,
+        total_marks: Number(scheduleForm.total_marks) || 100,
+        passing_marks: Number(scheduleForm.passing_marks) || 40,
+        status: scheduleForm.status,
+      });
+      setIsScheduleModalOpen(false);
+      setScheduleForm({
+        exam_code: '',
+        title: '',
+        subject: '',
+        duration_minutes: 120,
+        total_marks: 100,
+        passing_marks: 40,
+        status: 'SCHEDULED',
+      });
+      if (onRefresh) onRefresh();
+    } catch (err: any) {
+      setScheduleError(err?.response?.data?.detail || 'Failed to schedule exam.');
+    } finally {
+      setScheduleSaving(false);
+    }
+  };
+
+  const openEditSchedule = (exam: Examination) => {
+    setEditScheduleExam(exam);
+    setEditScheduleError('');
+    setEditScheduleForm({
+      duration_minutes: exam.duration_minutes,
+      passing_marks: exam.passing_marks,
+      status: exam.status,
+    });
+  };
+
+  const handleSaveEditSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editScheduleExam) return;
+    setEditScheduleSaving(true);
+    setEditScheduleError('');
+    try {
+      await api.updateExamSchedule(editScheduleExam.id, {
+        duration_minutes: Number(editScheduleForm.duration_minutes) || 120,
+        passing_marks: Number(editScheduleForm.passing_marks) || 40,
+        status: editScheduleForm.status,
+      });
+      setEditScheduleExam(null);
+      if (onRefresh) onRefresh();
+    } catch (err: any) {
+      setEditScheduleError(err?.response?.data?.detail || 'Failed to update schedule.');
+    } finally {
+      setEditScheduleSaving(false);
+    }
+  };
 
   const openAssignModal = async (exam: Examination) => {
     setAssignExam(exam);
@@ -37,8 +127,10 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
         api.getExamCandidates(exam.id),
       ]);
       const cands = users.filter((u) => u.role === 'Candidate');
+      const existingIds = existing.map((e: any) => e.user_id);
       setAllCandidates(cands);
-      setSelectedUserIds(existing.map((e: any) => e.user_id));
+      setInitialAssignedIds(existingIds);
+      setSelectedUserIds(existingIds);
     } catch (err: any) {
       setAssignError(err?.response?.data?.detail || 'Failed to load candidates.');
     }
@@ -48,12 +140,25 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
     if (!assignExam) return;
     setAssignSaving(true);
     setAssignError('');
+    setAssignNotice('');
     try {
-      const res = await api.assignCandidatesToExam(assignExam.id, selectedUserIds);
-      setAssignNotice(`Assigned ${res.assigned.length} new candidate(s) (${res.skipped.length} already assigned).`);
+      const toAdd = selectedUserIds.filter((id) => !initialAssignedIds.includes(id));
+      const toRemove = initialAssignedIds.filter((id) => !selectedUserIds.includes(id));
+      let addedCount = 0;
+      let removedCount = 0;
+      if (toAdd.length > 0) {
+        const res = await api.assignCandidatesToExam(assignExam.id, toAdd);
+        addedCount = res.assigned.length;
+      }
+      for (const uid of toRemove) {
+        await api.unassignCandidateFromExam(assignExam.id, uid);
+        removedCount += 1;
+      }
+      setInitialAssignedIds(selectedUserIds);
+      setAssignNotice(`Saved: ${addedCount} assigned, ${removedCount} unassigned.`);
       if (onRefresh) onRefresh();
     } catch (err: any) {
-      setAssignError(err?.response?.data?.detail || 'Failed to assign candidates.');
+      setAssignError(err?.response?.data?.detail || 'Failed to update candidate assignments.');
     } finally {
       setAssignSaving(false);
     }
@@ -84,19 +189,26 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
           </p>
         </div>
 
-        {canCreateExam && (
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-semibold text-xs shadow-md transition-all"
-          >
-            <Plus className="h-4 w-4" />
-            <span>
-              {role === 'Question Paper Manager'
-                ? 'Create Exam & Sealed Paper'
-                : 'Create & Schedule Exam'}
-            </span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {canScheduleExam && (
+            <button
+              onClick={() => { setScheduleError(''); setIsScheduleModalOpen(true); }}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow-md transition-all"
+            >
+              <CalendarClock className="h-4 w-4" />
+              <span>Schedule Exam</span>
+            </button>
+          )}
+          {canCreateBundledPaper && (
+            <button
+              onClick={() => setIsCreateModalOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold text-xs shadow-md transition-all"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Create Exam &amp; Sealed Paper</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {exams.length === 0 ? (
@@ -159,6 +271,16 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
                   </div>
                 )}
 
+                {canScheduleExam && (
+                  <button
+                    onClick={() => openEditSchedule(exam)}
+                    className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Edit Schedule</span>
+                  </button>
+                )}
+
                 {canAssignCandidates && (
                   <button
                     onClick={() => openAssignModal(exam)}
@@ -184,7 +306,7 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
         </div>
       )}
 
-      {canCreateExam && (
+      {canCreateBundledPaper && (
         <CreateExamModal
           isOpen={isCreateModalOpen}
           onClose={() => setIsCreateModalOpen(false)}
@@ -192,6 +314,168 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
             if (onRefresh) onRefresh();
           }}
         />
+      )}
+
+      {isScheduleModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-md border border-slate-700 p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-white">Schedule New Exam (Metadata Only)</h3>
+                <p className="text-[11px] text-slate-400">Questions &amp; sealed papers are added by the Question Paper Manager.</p>
+              </div>
+              <button onClick={() => setIsScheduleModalOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {scheduleError && <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">{scheduleError}</div>}
+            <form onSubmit={handleCreateSchedule} className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Exam Code</label>
+                <input
+                  required
+                  placeholder="e.g. EXAM-2026-SE101"
+                  value={scheduleForm.exam_code}
+                  onChange={(e) => setScheduleForm({ ...scheduleForm, exam_code: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Title</label>
+                <input
+                  required
+                  placeholder="e.g. Software Engineering Final"
+                  value={scheduleForm.title}
+                  onChange={(e) => setScheduleForm({ ...scheduleForm, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Subject</label>
+                <input
+                  required
+                  placeholder="e.g. Computer Science"
+                  value={scheduleForm.subject}
+                  onChange={(e) => setScheduleForm({ ...scheduleForm, subject: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Duration (m)</label>
+                  <input
+                    type="number"
+                    min={15}
+                    value={scheduleForm.duration_minutes}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, duration_minutes: Number(e.target.value) })}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Total Marks</label>
+                  <input
+                    type="number"
+                    min={10}
+                    value={scheduleForm.total_marks}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, total_marks: Number(e.target.value) })}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Pass Marks</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={scheduleForm.passing_marks}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, passing_marks: Number(e.target.value) })}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Status</label>
+                <select
+                  value={scheduleForm.status}
+                  onChange={(e) => setScheduleForm({ ...scheduleForm, status: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                >
+                  <option value="SCHEDULED">SCHEDULED</option>
+                  <option value="ONGOING">ONGOING</option>
+                  <option value="COMPLETED">COMPLETED</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setIsScheduleModalOpen(false)} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200">
+                  Cancel
+                </button>
+                <button type="submit" disabled={scheduleSaving} className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">
+                  {scheduleSaving ? 'Scheduling…' : 'Schedule Exam'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editScheduleExam && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-sm border border-slate-700 p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-white">Edit Schedule</h3>
+                <p className="text-[11px] font-mono text-blue-300">{editScheduleExam.exam_code}</p>
+              </div>
+              <button onClick={() => setEditScheduleExam(null)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {editScheduleError && <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">{editScheduleError}</div>}
+            <form onSubmit={handleSaveEditSchedule} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Duration (min)</label>
+                  <input
+                    type="number"
+                    min={15}
+                    value={editScheduleForm.duration_minutes}
+                    onChange={(e) => setEditScheduleForm({ ...editScheduleForm, duration_minutes: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Passing Marks</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editScheduleForm.passing_marks}
+                    onChange={(e) => setEditScheduleForm({ ...editScheduleForm, passing_marks: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Status</label>
+                <select
+                  value={editScheduleForm.status}
+                  onChange={(e) => setEditScheduleForm({ ...editScheduleForm, status: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                >
+                  <option value="SCHEDULED">SCHEDULED</option>
+                  <option value="ONGOING">ONGOING</option>
+                  <option value="COMPLETED">COMPLETED</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditScheduleExam(null)} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200">
+                  Cancel
+                </button>
+                <button type="submit" disabled={editScheduleSaving} className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">
+                  {editScheduleSaving ? 'Saving…' : 'Save Schedule'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {assignExam && (

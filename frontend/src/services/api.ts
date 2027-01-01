@@ -211,6 +211,24 @@ export const api = {
     const res = await apiClient.post('/exams/create-with-questions', data);
     return res.data;
   },
+  createExamSchedule: async (data: {
+    exam_code: string;
+    title: string;
+    subject: string;
+    start_time: string;
+    end_time: string;
+    duration_minutes: number;
+    total_marks: number;
+    passing_marks: number;
+    status: string;
+  }): Promise<Examination> => {
+    const res = await apiClient.post('/exams/', data);
+    return res.data;
+  },
+  unassignCandidateFromExam: async (examId: string, userId: string) => {
+    const res = await apiClient.delete(`/exams/${examId}/candidates/${userId}`);
+    return res.data;
+  },
   getMySubmissions: async (): Promise<ExamSubmissionOut[]> => {
     const res = await apiClient.get('/exams/submissions/my');
     return res.data;

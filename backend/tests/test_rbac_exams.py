@@ -158,6 +158,51 @@ def test_invigilator_and_exam_admin_and_super_admin_permissions(client_and_token
     assert client.get("/api/v1/exams/papers/vault", headers=exam_admin).status_code == 200
     assert client.get("/api/v1/exams/sessions/live", headers=exam_admin).status_code == 200
 
+    # Strict separation of duties: Exam Admin CANNOT create exams with questions/auto-sealed papers
+    assert client.post(
+        "/api/v1/exams/create-with-questions",
+        headers=exam_admin,
+        json={
+            "exam_code": f"EA-BLOCK-{uuid.uuid4().hex[:6]}",
+            "title": "Blocked Bundled Exam",
+            "subject": "Security",
+            "duration_minutes": 60,
+            "total_marks": 100,
+            "passing_marks": 40,
+            "questions": [],
+        },
+    ).status_code == 403
+
+    # Exam Admin CAN schedule metadata-only exams (no questions, no paper) and update schedule
+    sched_code = f"SCHED-{uuid.uuid4().hex[:6].upper()}"
+    sched_resp = client.post(
+        "/api/v1/exams/",
+        headers=exam_admin,
+        json={
+            "exam_code": sched_code,
+            "title": "Scheduled Only Exam",
+            "subject": "Systems",
+            "start_time": "2027-01-10T09:00:00Z",
+            "end_time": "2027-01-10T11:00:00Z",
+            "duration_minutes": 120,
+            "total_marks": 100,
+            "passing_marks": 40,
+            "status": "SCHEDULED",
+        },
+    )
+    assert sched_resp.status_code == 200
+    sched_id = sched_resp.json()["id"]
+    assert sched_resp.json()["question_count"] == 0
+
+    upd = client.put(
+        f"/api/v1/exams/{sched_id}/schedule",
+        headers=exam_admin,
+        json={"duration_minutes": 90, "passing_marks": 35, "status": "ONGOING"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["duration_minutes"] == 90
+    assert upd.json()["status"] == "ONGOING"
+
     # Analyst can audit vault (no download), sessions, submissions
     assert client.get("/api/v1/exams/papers/vault", headers=analyst).status_code == 200
     assert client.get("/api/v1/exams/sessions/live", headers=analyst).status_code == 200

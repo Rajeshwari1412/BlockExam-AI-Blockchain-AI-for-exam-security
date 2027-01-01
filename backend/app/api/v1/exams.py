@@ -32,7 +32,7 @@ router = APIRouter(prefix="/exams", tags=["Examination Management"])
 PAPER_MANAGERS = ("Super Admin", "Question Paper Manager")
 PAPER_READERS = ("Super Admin", "Question Paper Manager", "Exam Admin", "Security Analyst")
 EXAM_SCHEDULERS = ("Super Admin", "Exam Admin")
-EXAM_CREATORS_WITH_QUESTIONS = ("Super Admin", "Exam Admin", "Question Paper Manager")
+EXAM_CREATORS_WITH_QUESTIONS = ("Super Admin", "Question Paper Manager")
 PROCTORS = ("Super Admin", "Invigilator", "Exam Admin", "Security Analyst")
 SUBMISSION_AUDITORS = ("Super Admin", "Exam Admin", "Invigilator", "Security Analyst")
 TAMPER_TESTERS = ("Super Admin", "Security Analyst", "Exam Admin")
@@ -857,6 +857,30 @@ def assign_candidates_to_exam(
 
     db.commit()
     return {"exam_id": exam.id, "assigned": assigned, "skipped": skipped}
+
+
+@router.delete("/{exam_id}/candidates/{user_id}")
+def unassign_candidate_from_exam(
+    exam_id: str,
+    user_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*EXAM_SCHEDULERS)),
+):
+    """Exam Admin / Super Admin only: unassign a candidate who has not yet submitted."""
+    cand = db.query(Candidate).filter(Candidate.exam_id == exam_id, Candidate.user_id == user_id).first()
+    if not cand:
+        raise HTTPException(status_code=404, detail="Candidate assignment not found")
+    submitted = db.query(ExamSubmission).filter(
+        ExamSubmission.exam_id == exam_id, ExamSubmission.candidate_id == user_id
+    ).first()
+    if submitted:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot unassign a candidate who has already submitted this examination.",
+        )
+    db.delete(cand)
+    db.commit()
+    return {"success": True, "exam_id": exam_id, "unassigned_user_id": user_id}
 
 
 @router.get("/{exam_id}/candidates")
