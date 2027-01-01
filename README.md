@@ -82,13 +82,14 @@ Instead of relying on a single rule check or a black-box ML score, ExamSentinel 
 
 | Feature | What It Does |
 |---|---|
-| **Role-Based Access Control (RBAC)** | Server-side (`require_roles` in FastAPI) and UI-level permissions across 6 roles (`Super Admin`, `Security Analyst`, `Exam Admin`, `Question Paper Manager`, `Invigilator`, and `Candidate`) with JWT auth and bcrypt/argon2 password hashing. |
+| **Role-Based Access Control (RBAC)** | Server-side (`require_roles` in FastAPI) and UI-level permissions across 6 roles (`Super Admin`, `Security Analyst`, `Exam Admin`, `Question Paper Manager`, `Invigilator`, and `Candidate`) with JWT auth, bcrypt/argon2 password hashing, public-signup restriction to `Candidate`, and Super Admin status toggle with self-suspension protection. |
+| **Refresh Tokens, Rate Limiting & Login History** | Issues rotated refresh tokens with reuse detection (`POST /api/v1/auth/refresh`), explicit revocation on sign-out (`POST /api/v1/auth/logout`), sliding-window failed-login rate limiting (`429`), and a persisted `LoginHistory` audit table shown in the Users & Security page. |
 | **TOTP Multi-Factor Authentication** | Generates RFC 6238 Base32 secrets, `otpauth://` URIs for Google Authenticator/Authy, and verifies 6-digit codes with constant-time comparison (`hmac.compare_digest`). |
 | **7-Agent Network (React Flow)** | Interactive `@xyflow/react` node graph showing all 7 cooperative agents, animated pipeline edges, live status, average latency, and clickable run-inspection panel. |
-| **ML Threat Intelligence & XAI** | Dedicated page connected to `/api/v1/ml/status`, `/retrain`, and `/predict` with 10-feature interactive sliders, presets, and a Recharts feature-contribution breakdown. |
+| **ML Threat Intelligence, XAI & Evaluation** | Dedicated page connected to `/api/v1/ml/status`, `/retrain`, `/predict`, and independent synthetic evaluation metrics (`evaluate_model.py` + `model_registry.py`), with 10-feature interactive sliders, presets, and a Recharts feature-contribution breakdown. |
 | **Real-Time WebSocket Alerts** | Streams live alerts (`ws://localhost:8000/api/v1/ws`) to the SOC dashboard banner when risk exceeds the configured threshold (`AUTO_ALERT_THRESHOLD=65`). |
-| **Blockchain Audit Ledger & Merkle Proofs** | Dedicated Explorer, SHA-256 Verifier, Merkle Proof panel, and clearly labeled Tamper Sandbox backed by `AuditLedger.sol` (with local mock fallback). |
-| **Role-Separated Exam Workflow** | Question Paper Managers create/edit/seal papers and audit access history; Exam Admins schedule exams and assign candidates; Candidates see only assigned exams and their own certificates; Invigilators monitor live sessions. |
+| **Blockchain Audit Ledger & Merkle Proofs** | Dedicated Explorer, SHA-256 Verifier, Merkle Proof panel, and clearly labeled Tamper Sandbox backed by `AuditLedger.sol` (with local mock fallback and live RPC health reporting). |
+| **Role-Separated Exam & Proctoring Workflow** | Question Paper Managers create/edit/seal papers and audit access history; Exam Admins schedule exams and assign candidates; Candidates see only assigned exams and their own certificates; Invigilators monitor and act on persisted `ExamSession` proctoring records (`WARN`, `CLEAR`, `TERMINATE`). |
 | **Guided 7-Step Threat Simulator** | Interactive demonstration with Start, Pause, Resume, Next Step, and Reset controls replaying a realistic insider threat sequence against the live backend pipeline. |
 | **Optional LLM Forensic Copilot** | Supports Gemini (`gemini-2.5-flash` by default) or any OpenAI-compatible endpoint in `InvestigationAgent`, with automatic fallback to deterministic logic if no API key is configured. |
 
@@ -179,21 +180,24 @@ BlockExam-AI-Blockchain-AI-for-exam-security/
 ├── start.bat / start.sh            # Convenience startup scripts (Windows / Linux & macOS)
 ├── backend/
 │   ├── Dockerfile
-│   ├── requirements.txt            # FastAPI, SQLAlchemy, Scikit-learn, Web3, Pytest, etc.
+│   ├── alembic.ini                 # Alembic database migration configuration
+│   ├── alembic/                    # Baseline schema migration (0001_baseline_schema.py)
+│   ├── requirements.txt            # FastAPI, SQLAlchemy, Alembic, Scikit-learn, Web3, Pytest, etc.
 │   ├── app/
-│   │   ├── main.py                 # FastAPI app entrypoint, lifespan seeding, ML warm-up
+│   │   ├── main.py                 # FastAPI app entrypoint, CORS config, lifespan seeding, ML warm-up
 │   │   ├── agents/                 # 7 agents + AgentOrchestrator
 │   │   ├── api/
 │   │   │   ├── router.py           # Combines all v1 routers
 │   │   │   └── v1/                 # auth, exams, activities, ml_threats, agents, incidents,
 │   │   │                           # blockchain, simulation, dashboard, ws
 │   │   ├── blockchain/             # web3_client.py, merkle_tree.py, AuditLedgerABI.json
-│   │   ├── core/                   # config.py, database.py, security.py, totp.py, websocket_manager.py
-│   │   ├── ml/                     # feature_extractor.py, isolation_forest_detector.py, risk_scorer.py
-│   │   ├── models/                 # SQLAlchemy ORM models
+│   │   ├── core/                   # config.py, database.py, rate_limiter.py, security.py, totp.py, websocket_manager.py
+│   │   ├── ml/                     # feature_extractor.py, isolation_forest_detector.py,
+│   │   │                           # risk_scorer.py, model_registry.py, evaluate_model.py
+│   │   ├── models/                 # SQLAlchemy ORM models (including RefreshToken, LoginHistory, ExamSession)
 │   │   ├── schemas/                # Pydantic v2 request/response schemas
 │   │   └── services/               # activity, blockchain, incident, and simulator services
-│   └── tests/                      # 19 pytest tests (agents, auth, exams/blockchain, ML, Merkle/MFA/AI, RBAC)
+│   └── tests/                      # 28 pytest tests (agents, auth, exams, ML, Merkle/MFA/AI, RBAC, security, Phase C)
 ├── blockchain/
 │   ├── hardhat.config.js
 │   ├── package.json
@@ -272,6 +276,8 @@ Key variables:
 ```bash
 cd backend
 python -m pip install -r requirements.txt
+# Optional: run Alembic migrations against a fresh DB
+python -m alembic upgrade head
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
@@ -325,7 +331,10 @@ The backend seeds sample accounts for all six roles (with quick switching in the
 ## Implementation Details
 
 - **7-Agent Orchestrator (`backend/app/agents/`):** Each agent extends `BaseAgent` and focuses on one task — monitoring, behavioral comparison, ML outlier scoring, risk assessment, investigation, alert dispatch, and blockchain auditing. Separating them made it much easier to test each step and swap the investigation narrative between deterministic rules and an optional LLM.
-- **ML Baseline (`isolation_forest_detector.py`):** Because real confidential exam intrusion logs are unavailable for student projects, the detector trains a singleton `IsolationForest` on 5,000 synthetic normal activity rows across 10 features (and saves it with `joblib` so it only trains once).
+- **ML Baseline, Registry & Evaluation (`backend/app/ml/`):** Because real confidential exam intrusion logs are unavailable for student projects, the detector trains a singleton `IsolationForest` on 5,000 synthetic normal activity rows across 10 features (and saves it with `joblib` via `model_registry.py`). `evaluate_model.py` runs an independent synthetic labelled evaluation set (separate seed, precision/recall/F1/ROC-AUC/confusion matrix).
+- **Auth Lifecycle & Migrations (`auth.py`, `rate_limiter.py`, `alembic/`):** Uses short-lived JWT access tokens paired with hashed refresh tokens that rotate on each use and revoke all active sessions if reuse is detected. Failed logins are tracked in `LoginHistory` and throttled by a thread-safe sliding-window rate limiter (`429`). Alembic (`0001_baseline_schema.py`) manages baseline schema creation for fresh databases.
+- **Dashboard & Proctor Persistence (`dashboard.py`, `exams.py`):** Risk radar dimensions are aggregated directly from SQL (`func.avg(RiskScore.*)`), blockchain status reflects real `blockchain_client.is_connected` checks (`CONNECTED_RPC` / `MOCK_LEDGER_FALLBACK`), and proctor actions (`WARN`, `CLEAR`, `TERMINATE`) mutate persisted `ExamSession` rows and emit audited activity events.
+- **Behavioral Cold-Start Dampening (`behavioral_analysis_agent.py`):** Accounts with limited historical activity are dampened instead of triggering false spikes from a single unusual action.
 - **Smart Contract (`blockchain/contracts/AuditLedger.sol`):**
   - `recordAuditEvent(eventId, eventType, userId, recordHash, metadataUri)` — owner/authorized anchorer only; prevents duplicate `eventId` entries.
   - `verifyEventHash(eventId, claimedHash)` — compares `keccak256` digests of stored vs. claimed hashes and returns validity, timestamp, block number, and anchorer address.
@@ -343,15 +352,17 @@ The backend seeds sample accounts for all six roles (with quick switching in the
 cd backend
 python -m pytest tests -v
 ```
-Current test suite covers **19 tests** across:
+Current test suite covers **28 tests** across:
 - `test_agents.py` — orchestrator pipeline, blockchain hashing & tamper detection
 - `test_auth.py` — password hashing, JWT generation, register/login flow
 - `test_exams_blockchain.py` — seeded exams/questions, submission anchoring & verification
 - `test_ml_anomaly.py` — feature extraction, Isolation Forest prediction, risk scorer & MITRE mapping
 - `test_new_technologies.py` — Merkle tree proofs & tamper rejection, batch anchoring, RFC 6238 TOTP, MFA lifecycle API, investigation agent endpoint
 - `test_rbac_exams.py` — server-side 6-role RBAC enforcement (Candidate blocked from vault/proctoring/unassigned exams, QP Manager sealing & history, Invigilator, Exam Admin, Analyst, Super Admin)
+- `test_security_phase_ab.py` — unauthenticated request rejection across routers, privilege escalation & forged-event blocking, Super Admin self-suspension guard, `/auth/token` MFA handling, ML independent evaluation & dashboard SQL metrics, behavioral cold-start dampening
+- `test_phase_c.py` — refresh token rotation, reuse detection & logout revocation, `LoginHistory` scoping & `429` rate limiting, persisted `ExamSession` proctor actions (`WARN` / `CLEAR`)
 
-*(Verified locally: `19 passed in 11.62s`, 0 warnings after migrating schemas to Pydantic v2 `ConfigDict` / `SettingsConfigDict`.)*
+*(Verified locally: `28 passed in 20.55s`, 0 warnings. Also verified `python -m alembic upgrade head` against a fresh SQLite database.)*
 
 ### Frontend Production Build
 ```bash
@@ -397,6 +408,7 @@ Add screenshots and links from your local run or deployment here:
 - **Handling offline vs. live blockchain execution:** Requiring every reviewer to run a local Ethereum node first makes demos fragile. Designing a clean mock fallback alongside `Web3.py` and `AuditLedger.sol` kept the verification workflow easy to test while preserving real Solidity contract support.
 - **Edge cases in Merkle trees:** Odd numbers of event hashes at any tree level required deterministic padding (duplicating the trailing node) so proof generation and verification always produce the exact same root.
 - **Keeping config and CI accurate:** Replacing an outdated, mismatched Django CI workflow with a real 3-job workflow (`pytest`, `tsc && vite build`, Hardhat) and migrating all Pydantic schemas from `class Config` to `ConfigDict` / `SettingsConfigDict` removed deprecation warnings and duplicate schema definitions.
+- **SQLite write-lock deadlock across agent sessions:** `ActivityService.log_and_process_activity` originally called `db.flush()` before invoking the 7-agent pipeline, while `BaseAgent`, `AlertResponseAgent`, and `BlockchainAuditAgent` opened separate `SessionLocal()` connections and committed. Committing the initial `ActivityEvent` before starting the pipeline and adding `rollback()`/`close()` cleanup in `BaseAgent._log_run` eliminated the deadlock cleanly.
 - **Protecting secrets in Git:** Adding `.env` and `.env.*` rules (while keeping `.env.example`) prevents accidental commits of real LLM or JWT keys.
 
 ---
@@ -407,7 +419,7 @@ Add screenshots and links from your local run or deployment here:
 - Deploy `AuditLedger.sol` to a public Ethereum testnet (such as Sepolia) with automated contract verification and gas-cost tracking.
 - Replace the local WebSocket in-memory manager with Redis Pub/Sub so multiple backend workers can broadcast alerts reliably.
 - Store encrypted question papers in object storage (S3/MinIO) or IPFS rather than only metadata URIs.
-- Add automated end-to-end UI tests (e.g., Playwright) and tighten CORS origins strictly to environment-configured domains in production.
+- Add automated end-to-end UI tests (e.g., Playwright) and continue expanding Alembic migrations as the schema evolves.
 - Split the frontend bundle with dynamic imports to clear Vite's >500 kB chunk-size notice.
 
 ---
