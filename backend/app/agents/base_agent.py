@@ -45,8 +45,8 @@ class BaseAgent(ABC):
         pass
 
     def _log_run(self, status: str, trigger_event: str, input_summary: str, output_summary: str, confidence: float, duration_ms: float):
+        db = SessionLocal()
         try:
-            db = SessionLocal()
             run = AgentRun(
                 agent_name=self.name,
                 status=status,
@@ -58,6 +58,8 @@ class BaseAgent(ABC):
             )
             db.add(run)
             db.commit()
-            db.close()
         except Exception as e:
+            db.rollback()
             logger.warning(f"Could not log agent run: {e}")
+        finally:
+            db.close()

@@ -77,7 +77,12 @@ class ActivityService:
             timestamp=timestamp
         )
         db.add(activity_event)
-        db.flush()
+        # Commit immediately before invoking the 7-agent pipeline so SQLite
+        # releases its write lock before agents log runs/alerts/audit rows on
+        # their own database sessions.
+        db.commit()
+        db.refresh(activity_event)
+        activity_db_id = activity_event.id
 
         # Query recent events for velocity analysis
         recent_records = (
@@ -102,7 +107,7 @@ class ActivityService:
             event_dict=event_dict,
             user_profile=user_profile,
             recent_events=recent_events_data,
-            activity_db_id=activity_event.id
+            activity_db_id=activity_db_id
         )
 
         risk_data = orchestration_context.get("risk_data", {})

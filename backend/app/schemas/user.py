@@ -28,8 +28,26 @@ class UserOut(UserBase):
 
 class Token(BaseModel):
     access_token: str
+    refresh_token: Optional[str] = None
     token_type: str = "bearer"
     user: UserOut
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+
+class LoginHistoryOut(BaseModel):
+    id: str
+    user_id: Optional[str] = None
+    email: str
+    ip_address: str
+    user_agent: str
+    success: bool
+    failure_reason: Optional[str] = None
+    timestamp: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 class TokenPayload(BaseModel):
     sub: Optional[str] = None

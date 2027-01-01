@@ -47,6 +47,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password: string, totpCode?: string) => {
     const res = await api.login(email, password, totpCode);
     localStorage.setItem('examsentinel_token', res.access_token);
+    if (res.refresh_token) {
+      localStorage.setItem('examsentinel_refresh_token', res.refresh_token);
+    }
     setToken(res.access_token);
     setUser(res.user);
   };
@@ -61,7 +64,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    const refreshToken = localStorage.getItem('examsentinel_refresh_token');
+    if (token) {
+      api.logout(refreshToken).catch(() => {});
+    }
     localStorage.removeItem('examsentinel_token');
+    localStorage.removeItem('examsentinel_refresh_token');
     setToken(null);
     setUser(null);
   };

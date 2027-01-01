@@ -90,6 +90,23 @@ export const api = {
     });
     return res.data;
   },
+  logout: async (refreshToken?: string | null): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.post('/auth/logout', refreshToken ? { refresh_token: refreshToken } : {});
+    return res.data;
+  },
+  getLoginHistory: async (limit = 30): Promise<Array<{
+    id: string;
+    user_id?: string | null;
+    email: string;
+    ip_address?: string | null;
+    user_agent?: string | null;
+    success: boolean;
+    failure_reason?: string | null;
+    timestamp: string;
+  }>> => {
+    const res = await apiClient.get('/auth/login-history', { params: { limit } });
+    return res.data;
+  },
 
   // Dashboard Telemetry
   getDashboardMetrics: async (): Promise<DashboardMetrics> => {

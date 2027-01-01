@@ -371,3 +371,28 @@ class UserMFAConfig(Base):
     backup_codes_json = Column(Text, default="[]")
     verified_at = Column(DateTime(timezone=True), nullable=True)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    user_id = Column(String(36), ForeignKey("users.id"), index=True, nullable=False)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
+    revoked = Column(Boolean, default=False, nullable=False)
+    replaced_by_hash = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class LoginHistory(Base):
+    __tablename__ = "login_history"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    user_id = Column(String(36), ForeignKey("users.id"), index=True, nullable=True)
+    email = Column(String(120), index=True, nullable=False)
+    ip_address = Column(String(45), default="127.0.0.1")
+    user_agent = Column(String(255), default="")
+    success = Column(Boolean, default=False, nullable=False)
+    failure_reason = Column(String(120), nullable=True)
+    timestamp = Column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)

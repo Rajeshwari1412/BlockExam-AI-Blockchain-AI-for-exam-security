@@ -33,6 +33,14 @@ export const UsersSecurityPage: React.FC = () => {
   const canManageStatus = currentUser?.role === 'Super Admin';
 
   const [users, setUsers] = useState<User[]>([]);
+  const [loginHistory, setLoginHistory] = useState<Array<{
+    id: string;
+    email: string;
+    ip_address?: string | null;
+    success: boolean;
+    failure_reason?: string | null;
+    timestamp: string;
+  }>>([]);
   const [mfaStatus, setMfaStatus] = useState<{ mfa_enabled: boolean; verified_at?: string | null } | null>(null);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
@@ -54,8 +62,12 @@ export const UsersSecurityPage: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const mfa = await api.getMfaStatus();
+      const [mfa, history] = await Promise.all([
+        api.getMfaStatus(),
+        api.getLoginHistory(30),
+      ]);
       setMfaStatus(mfa);
+      setLoginHistory(history);
       if (canViewDirectory) {
         const list = await api.getUsers();
         setUsers(list);
@@ -294,6 +306,58 @@ export const UsersSecurityPage: React.FC = () => {
           Your role ({currentUser?.role}) has access to personal security settings (TOTP MFA) above. The full account directory is restricted to Super Admin and Security Analyst roles.
         </div>
       )}
+
+      {/* Login History Audit Table */}
+      <div className="glass-panel rounded-2xl p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-blue-400" />
+            <span>
+              {currentUser?.role === 'Super Admin' || currentUser?.role === 'Security Analyst'
+                ? 'System Login History'
+                : 'My Recent Login Activity'} ({loginHistory.length})
+            </span>
+          </h3>
+        </div>
+        {loginHistory.length === 0 ? (
+          <p className="text-xs text-slate-400">No login records recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 text-slate-400 text-[10.5px] uppercase">
+                <tr>
+                  <th className="pb-2 pr-4">Timestamp (UTC)</th>
+                  <th className="pb-2 pr-4">Email</th>
+                  <th className="pb-2 pr-4">IP Address</th>
+                  <th className="pb-2">Result</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {loginHistory.map((h) => (
+                  <tr key={h.id} className="hover:bg-slate-800/35 transition-colors">
+                    <td className="py-2 pr-4 font-mono text-[11px] text-slate-400">
+                      {new Date(h.timestamp).toISOString().replace('T', ' ').slice(0, 19)}
+                    </td>
+                    <td className="py-2 pr-4 text-slate-200 font-mono text-[11px]">{h.email}</td>
+                    <td className="py-2 pr-4 text-slate-400 font-mono text-[11px]">{h.ip_address || '—'}</td>
+                    <td className="py-2">
+                      {h.success ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-950/70 text-emerald-300 border border-emerald-700/50">
+                          SUCCESS
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-rose-950/70 text-rose-300 border border-rose-700/50">
+                          FAILED{h.failure_reason ? ` · ${h.failure_reason}` : ''}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* Provision User Modal */}
       {createOpen && (
