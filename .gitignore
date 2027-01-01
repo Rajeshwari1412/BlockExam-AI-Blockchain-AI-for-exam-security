@@ -21,6 +21,7 @@ wheels/
 .installed.cfg
 *.egg
 *.joblib
+backend/app/ml/artifacts/
 *.db
 *.db-shm
 *.db-wal

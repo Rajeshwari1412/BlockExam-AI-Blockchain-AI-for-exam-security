@@ -1,15 +1,31 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query
+import json
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+
 from app.core.database import get_db
 from app.models import ActivityEvent, BehaviorProfile, User
 from app.schemas.activity import ActivityEventCreate, ActivityEventOut, BehaviorProfileOut
 from app.services.activity_service import ActivityService
-from app.api.v1.auth import get_current_user
-import json
+from app.api.v1.auth import get_current_user, require_roles
 
 router = APIRouter(prefix="/activities", tags=["Activity Monitoring"])
+
+MONITOR_ROLES = (
+    "Super Admin",
+    "Security Analyst",
+    "Exam Admin",
+    "Question Paper Manager",
+    "Invigilator",
+)
+PRIVILEGED_EVENT_TYPES = {
+    "PRIVILEGE_ESCALATION",
+    "PERMISSION_MODIFICATION",
+    "EXAM_LOCK",
+    "QUESTION_TAMPER",
+}
+
 
 @router.get("/", response_model=List[ActivityEventOut])
 def get_activities(
@@ -17,7 +33,8 @@ def get_activities(
     severity: Optional[str] = None,
     event_type: Optional[str] = None,
     limit: int = Query(50, ge=1, le=500),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*MONITOR_ROLES)),
 ):
     query = db.query(ActivityEvent)
     if user_id:
@@ -28,7 +45,7 @@ def get_activities(
         query = query.filter(ActivityEvent.event_type == event_type)
 
     events = query.order_by(desc(ActivityEvent.timestamp)).limit(limit).all()
-    
+
     out = []
     for e in events:
         user = db.query(User).filter(User.id == e.user_id).first()
@@ -50,15 +67,33 @@ def get_activities(
             blockchain_tx_hash=e.blockchain_tx_hash,
             timestamp=e.timestamp,
             user_name=user.full_name if user else "Unknown",
-            user_role=user.role if user else "Unknown"
+            user_role=user.role if user else "Unknown",
         ))
     return out
+
 
 @router.post("/ingest")
 async def ingest_activity_event(
     event_in: ActivityEventCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    """
+    Prevent arbitrary clients from fabricating events for other users or privileged event types.
+    Only Super Admin / Security Analyst may ingest events on behalf of other users.
+    """
+    is_ops = current_user.role in ("Super Admin", "Security Analyst")
+    if not is_ops and event_in.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You may only record activity events for your own user account.",
+        )
+    if not is_ops and event_in.event_type.upper() in PRIVILEGED_EVENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Event type '{event_in.event_type}' cannot be submitted directly by role '{current_user.role}'.",
+        )
+
     res = await ActivityService.log_and_process_activity(
         db=db,
         user_id=event_in.user_id,
@@ -69,18 +104,23 @@ async def ingest_activity_event(
         device_fingerprint=event_in.device_fingerprint,
         user_agent=event_in.user_agent,
         location=event_in.location,
-        payload=event_in.payload
+        payload=event_in.payload,
     )
     return {
         "success": True,
         "event_uuid": res["activity_event"].event_uuid,
         "risk_score": res["orchestration_context"]["risk_data"].get("overall_risk_score"),
         "severity": res["activity_event"].severity,
-        "is_blockchain_anchored": res["activity_event"].is_blockchain_anchored
+        "is_blockchain_anchored": res["activity_event"].is_blockchain_anchored,
     }
 
+
 @router.get("/profile/{user_id}", response_model=BehaviorProfileOut)
-def get_user_behavior_profile(user_id: str, db: Session = Depends(get_db)):
+def get_user_behavior_profile(
+    user_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*MONITOR_ROLES)),
+):
     profile = db.query(BehaviorProfile).filter(BehaviorProfile.user_id == user_id).first()
     if not profile:
         profile = BehaviorProfile(
@@ -88,7 +128,7 @@ def get_user_behavior_profile(user_id: str, db: Session = Depends(get_db)):
             typical_login_start_hour=9,
             typical_login_end_hour=18,
             known_ips_json="[]",
-            known_devices_json="[]"
+            known_devices_json="[]",
         )
         db.add(profile)
         db.commit()
@@ -105,5 +145,5 @@ def get_user_behavior_profile(user_id: str, db: Session = Depends(get_db)):
         avg_daily_requests=profile.avg_daily_requests,
         avg_downloads_per_session=profile.avg_downloads_per_session,
         total_violations=profile.total_violations,
-        privilege_escalation_risk=profile.privilege_escalation_risk
+        privilege_escalation_risk=profile.privilege_escalation_risk,
     )

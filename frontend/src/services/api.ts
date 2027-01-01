@@ -83,6 +83,13 @@ export const api = {
     const res = await apiClient.get('/auth/users');
     return res.data;
   },
+  updateUserStatus: async (userId: string, isSuspended: boolean): Promise<User> => {
+    const res = await apiClient.patch(`/auth/users/${userId}/status`, {
+      is_suspended: isSuspended,
+      is_active: !isSuspended,
+    });
+    return res.data;
+  },
 
   // Dashboard Telemetry
   getDashboardMetrics: async (): Promise<DashboardMetrics> => {
@@ -268,6 +275,10 @@ export const api = {
   // ML Threat Intelligence & XAI
   getMlStatus: async (): Promise<MlModelStatus> => {
     const res = await apiClient.get('/ml/status');
+    return res.data;
+  },
+  getMlEvaluation: async () => {
+    const res = await apiClient.get('/ml/evaluation');
     return res.data;
   },
   retrainMlModel: async (): Promise<{ success: boolean; message: string }> => {

@@ -1,27 +1,38 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import desc
+
 from app.core.database import get_db
 from app.schemas.incident import SecurityIncidentOut, IncidentActionRequest, SecurityAlertOut
 from app.services.incident_service import IncidentService
-from app.api.v1.auth import get_current_user
+from app.api.v1.auth import require_roles
 from app.models import User, SecurityAlert, SecurityIncident, IncidentEvent, ActivityEvent
 from app.agents.investigation_agent import InvestigationAgent
-from sqlalchemy import desc
 
 router = APIRouter(prefix="/incidents", tags=["Incident Management"])
+
+INCIDENT_READERS = ("Super Admin", "Security Analyst", "Exam Admin")
+INCIDENT_RESPONDERS = ("Super Admin", "Security Analyst")
+
 
 @router.get("/", response_model=List[SecurityIncidentOut])
 def list_incidents(
     status: Optional[str] = None,
     severity: Optional[str] = None,
     limit: int = 50,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*INCIDENT_READERS)),
 ):
     return IncidentService.get_incidents(db, status=status, severity=severity, limit=limit)
 
+
 @router.get("/alerts", response_model=List[SecurityAlertOut])
-def list_alerts(limit: int = 50, db: Session = Depends(get_db)):
+def list_alerts(
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*INCIDENT_READERS)),
+):
     alerts = db.query(SecurityAlert).order_by(desc(SecurityAlert.triggered_at)).limit(limit).all()
     out = []
     for a in alerts:
@@ -37,35 +48,40 @@ def list_alerts(limit: int = 50, db: Session = Depends(get_db)):
             status=a.status,
             is_acknowledged=a.is_acknowledged,
             triggered_at=a.triggered_at,
-            user_name=user.full_name if user else "Unknown"
+            user_name=user.full_name if user else "Unknown",
         ))
     return out
 
+
 @router.get("/{incident_id}")
-def get_incident_detail(incident_id: str, db: Session = Depends(get_db)):
+def get_incident_detail(
+    incident_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*INCIDENT_READERS)),
+):
     inc = IncidentService.get_incident_detail(db, incident_id)
     if not inc:
         raise HTTPException(status_code=404, detail="Incident not found")
     return inc
+
 
 @router.post("/{incident_id}/action")
 def take_analyst_action(
     incident_id: str,
     action_req: IncidentActionRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_roles(*INCIDENT_RESPONDERS)),
 ):
     try:
-        res = IncidentService.execute_analyst_action(
+        return IncidentService.execute_analyst_action(
             db=db,
             incident_id=incident_id,
             analyst_id=current_user.id,
             status=action_req.status,
             analyst_notes=action_req.analyst_notes,
             quarantine_user=action_req.quarantine_user or False,
-            lock_question_paper=action_req.lock_question_paper or False
+            lock_question_paper=action_req.lock_question_paper or False,
         )
-        return res
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -74,12 +90,8 @@ def take_analyst_action(
 async def ai_reanalyze_incident(
     incident_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_roles(*INCIDENT_RESPONDERS)),
 ):
-    """
-    Runs the LLM-enabled InvestigationAgent on-demand for an existing incident's
-    correlated event timeline and updates its root-cause hypothesis and containment plan.
-    """
     inc = db.query(SecurityIncident).filter(SecurityIncident.id == incident_id).first()
     if not inc:
         raise HTTPException(status_code=404, detail="Incident not found")

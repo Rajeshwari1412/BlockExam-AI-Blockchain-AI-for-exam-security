@@ -27,7 +27,10 @@ const ROLE_OPTIONS: RoleType[] = [
 export const UsersSecurityPage: React.FC = () => {
   const { user: currentUser } = useAuth();
   const canViewDirectory =
-    currentUser?.role === 'Super Admin' || currentUser?.role === 'Security Analyst';
+    currentUser?.role === 'Super Admin' ||
+    currentUser?.role === 'Security Analyst' ||
+    currentUser?.role === 'Exam Admin';
+  const canManageStatus = currentUser?.role === 'Super Admin';
 
   const [users, setUsers] = useState<User[]>([]);
   const [mfaStatus, setMfaStatus] = useState<{ mfa_enabled: boolean; verified_at?: string | null } | null>(null);
@@ -89,6 +92,20 @@ export const UsersSecurityPage: React.FC = () => {
       setError(err?.response?.data?.detail || err.message || 'Registration failed.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleToggleSuspend = async (target: User) => {
+    const nextSuspended = !target.is_suspended;
+    if (!window.confirm(`${nextSuspended ? 'Suspend' : 'Reactivate'} account ${target.email}?`)) return;
+    setError('');
+    setSuccess('');
+    try {
+      await api.updateUserStatus(target.id, nextSuspended);
+      setSuccess(`${target.email} is now ${nextSuspended ? 'SUSPENDED' : 'ACTIVE'}.`);
+      await load();
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || err.message || 'Failed to update account status.');
     }
   };
 
@@ -239,15 +256,29 @@ export const UsersSecurityPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3">
-                      {u.is_suspended ? (
-                        <span className="flex items-center gap-1 text-rose-300 text-[11px]">
-                          <ShieldAlert className="h-3.5 w-3.5" /> Suspended
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1 text-emerald-300 text-[11px]">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Active
-                        </span>
-                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        {u.is_suspended ? (
+                          <span className="flex items-center gap-1 text-rose-300 text-[11px]">
+                            <ShieldAlert className="h-3.5 w-3.5" /> Suspended
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1 text-emerald-300 text-[11px]">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Active
+                          </span>
+                        )}
+                        {canManageStatus && u.id !== currentUser?.id && (
+                          <button
+                            onClick={() => handleToggleSuspend(u)}
+                            className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border ${
+                              u.is_suspended
+                                ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50 hover:bg-emerald-900/60'
+                                : 'bg-rose-950/60 text-rose-300 border-rose-700/50 hover:bg-rose-900/60'
+                            }`}
+                          >
+                            {u.is_suspended ? 'Activate' : 'Suspend'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
