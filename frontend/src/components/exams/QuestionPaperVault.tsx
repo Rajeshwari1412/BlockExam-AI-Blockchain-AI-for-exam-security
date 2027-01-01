@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   Eye,
+  FileText,
   History,
   Lock,
+  Plus,
   ShieldAlert,
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { QuestionPaper } from '../../types';
+import { Examination, QuestionPaper } from '../../types';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 
@@ -30,6 +32,108 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
   const [historyPaper, setHistoryPaper] = useState<QuestionPaper | null>(null);
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+
+  const [exams, setExams] = useState<Examination[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [paperForm, setPaperForm] = useState({
+    exam_id: '',
+    paper_code: '',
+    watermark_tag: 'CONFIDENTIAL-EXAM-VAULT',
+    max_allowed_downloads: 3,
+  });
+
+  const [questionPaper, setQuestionPaper] = useState<QuestionPaper | null>(null);
+  const [savingQuestion, setSavingQuestion] = useState(false);
+  const [qForm, setQForm] = useState({
+    question_text: '',
+    options_text: 'Option A\nOption B\nOption C\nOption D',
+    correct_answer: 'Option A',
+    marks: 5,
+    difficulty: 'MEDIUM',
+  });
+
+  useEffect(() => {
+    if (!canManagePapers) return;
+    api.getExams().then((list) => {
+      setExams(list);
+      if (list.length > 0) {
+        setPaperForm((prev) => ({
+          ...prev,
+          exam_id: prev.exam_id || list[0].id,
+        }));
+      }
+    }).catch(() => {});
+  }, [canManagePapers]);
+
+  const handleCreatePaper = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreating(true);
+    try {
+      const created = await api.createQuestionPaper({
+        exam_id: paperForm.exam_id,
+        paper_code: paperForm.paper_code.trim(),
+        watermark_tag: paperForm.watermark_tag.trim(),
+        max_allowed_downloads: Number(paperForm.max_allowed_downloads) || 3,
+      });
+      setAccessResult({
+        success: true,
+        message: `Draft paper ${created.paper_code} created. Attach questions, then click Seal Hash to anchor it.`,
+        watermark: created.watermark_tag,
+      });
+      setCreateOpen(false);
+      setPaperForm((prev) => ({ ...prev, paper_code: '' }));
+      onPaperAccessed();
+    } catch (err: any) {
+      setAccessResult({
+        success: false,
+        message: err.response?.data?.detail || 'Failed to create question paper.',
+      });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleAddQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!questionPaper) return;
+    setSavingQuestion(true);
+    try {
+      const options = qForm.options_text
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api.addQuestionToExam(questionPaper.exam_id, {
+        exam_id: questionPaper.exam_id,
+        question_text: qForm.question_text.trim(),
+        question_type: 'MCQ',
+        options_json: JSON.stringify(options),
+        correct_answer: qForm.correct_answer.trim(),
+        marks: Number(qForm.marks) || 5,
+        difficulty: qForm.difficulty,
+      });
+      setAccessResult({
+        success: true,
+        message: `Question added to ${questionPaper.paper_code}. Click Seal Hash to update the anchored hash.`,
+      });
+      setQuestionPaper(null);
+      setQForm({
+        question_text: '',
+        options_text: 'Option A\nOption B\nOption C\nOption D',
+        correct_answer: 'Option A',
+        marks: 5,
+        difficulty: 'MEDIUM',
+      });
+      onPaperAccessed();
+    } catch (err: any) {
+      setAccessResult({
+        success: false,
+        message: err.response?.data?.detail || 'Failed to add question.',
+      });
+    } finally {
+      setSavingQuestion(false);
+    }
+  };
 
   const handleAccess = async (paperId: string, action: 'VIEW' | 'DOWNLOAD') => {
     setAccessingId(paperId);
@@ -95,28 +199,59 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
           </div>
           <p className="text-xs text-slate-400 font-mono mt-0.5">
             {canManagePapers
-              ? 'Full management: seal papers on blockchain, download encrypted copies, and inspect access logs.'
+              ? 'Full management: create papers, add questions, seal hashes on blockchain, download encrypted copies, and inspect access logs.'
               : 'Read-only audited view — download and sealing are restricted to Question Paper Managers.'}
           </p>
         </div>
+        {canManagePapers && (
+          <button
+            onClick={() => setCreateOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Create Question Paper</span>
+          </button>
+        )}
       </div>
 
       {accessResult && (
         <div
-          className={`p-4 rounded-xl border text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+          className={`p-4 rounded-xl border text-xs font-mono space-y-2.5 ${
             accessResult.success
               ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
               : 'bg-rose-950/40 border-rose-500/50 text-rose-200'
           }`}
         >
-          <div className="flex items-center gap-2">
-            {accessResult.success ? <ShieldCheck className="h-4 w-4 shrink-0" /> : <ShieldAlert className="h-4 w-4 shrink-0" />}
-            <span>{accessResult.message}</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {accessResult.success ? <ShieldCheck className="h-4 w-4 shrink-0" /> : <ShieldAlert className="h-4 w-4 shrink-0" />}
+              <span>{accessResult.message}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {accessResult.watermark && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 truncate max-w-[260px]">
+                  {accessResult.watermark}
+                </span>
+              )}
+              <button
+                onClick={() => setAccessResult(null)}
+                className="text-slate-400 hover:text-white shrink-0"
+                title="Dismiss"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
-          {accessResult.watermark && (
-            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 truncate">
-              {accessResult.watermark}
-            </span>
+          {accessResult.decrypted_content && (
+            <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 text-slate-200 space-y-1">
+              <div className="flex items-center gap-1.5 text-[10.5px] text-indigo-300 uppercase tracking-wide">
+                <FileText className="h-3.5 w-3.5" />
+                <span>Paper Contents ({accessResult.paper_code})</span>
+              </div>
+              <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200 font-mono">
+                {accessResult.decrypted_content}
+              </pre>
+            </div>
           )}
         </div>
       )}
@@ -183,7 +318,17 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                 </div>
 
                 {(canManagePapers || canViewHistory) && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {canManagePapers && (
+                      <button
+                        onClick={() => setQuestionPaper(qp)}
+                        disabled={isLocked}
+                        className="flex-1 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-[11px] font-mono font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add Q</span>
+                      </button>
+                    )}
                     {canManagePapers && (
                       <button
                         onClick={() => handleSeal(qp.id)}
@@ -254,6 +399,174 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {createOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-md border border-slate-700 p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <h3 className="text-sm font-bold text-white">Create Draft Question Paper</h3>
+              <button onClick={() => setCreateOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCreatePaper} className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Linked Examination</label>
+                <select
+                  required
+                  value={paperForm.exam_id}
+                  onChange={(e) => setPaperForm({ ...paperForm, exam_id: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                >
+                  {exams.length === 0 && <option value="">No exams found</option>}
+                  {exams.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.exam_code} — {ex.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Paper Code</label>
+                <input
+                  required
+                  placeholder="e.g. QP-2026-AI301-SET2"
+                  value={paperForm.paper_code}
+                  onChange={(e) => setPaperForm({ ...paperForm, paper_code: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <label className="block text-[11px] text-slate-400 mb-1">Watermark Tag</label>
+                  <input
+                    required
+                    value={paperForm.watermark_tag}
+                    onChange={(e) => setPaperForm({ ...paperForm, watermark_tag: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Max DL</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={paperForm.max_allowed_downloads}
+                    onChange={(e) => setPaperForm({ ...paperForm, max_allowed_downloads: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating || !paperForm.exam_id}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {creating ? 'Creating…' : 'Create Draft'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {questionPaper && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-lg border border-slate-700 p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-white">Add Question to Paper</h3>
+                <p className="text-[11px] font-mono text-indigo-300">{questionPaper.paper_code}</p>
+              </div>
+              <button onClick={() => setQuestionPaper(null)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleAddQuestion} className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Question Text</label>
+                <textarea
+                  required
+                  rows={3}
+                  value={qForm.question_text}
+                  onChange={(e) => setQForm({ ...qForm, question_text: e.target.value })}
+                  placeholder="Enter the examination question…"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Options (one per line)</label>
+                <textarea
+                  required
+                  rows={4}
+                  value={qForm.options_text}
+                  onChange={(e) => setQForm({ ...qForm, options_text: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-1">
+                  <label className="block text-[11px] text-slate-400 mb-1">Correct Answer</label>
+                  <input
+                    required
+                    value={qForm.correct_answer}
+                    onChange={(e) => setQForm({ ...qForm, correct_answer: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Marks</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={qForm.marks}
+                    onChange={(e) => setQForm({ ...qForm, marks: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Difficulty</label>
+                  <select
+                    value={qForm.difficulty}
+                    onChange={(e) => setQForm({ ...qForm, difficulty: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  >
+                    <option value="EASY">EASY</option>
+                    <option value="MEDIUM">MEDIUM</option>
+                    <option value="HARD">HARD</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setQuestionPaper(null)}
+                  className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingQuestion}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {savingQuestion ? 'Saving…' : 'Save Question'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
