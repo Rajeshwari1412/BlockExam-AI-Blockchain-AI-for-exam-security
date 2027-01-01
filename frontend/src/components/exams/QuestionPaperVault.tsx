@@ -29,6 +29,14 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
   const [accessingId, setAccessingId] = useState<string | null>(null);
   const [sealingId, setSealingId] = useState<string | null>(null);
   const [accessResult, setAccessResult] = useState<any>(null);
+  const [previewData, setPreviewData] = useState<{
+    action: 'VIEW' | 'DOWNLOAD';
+    paper_code: string;
+    status: string;
+    watermark: string;
+    decrypted_content: string;
+    message: string;
+  } | null>(null);
   const [historyPaper, setHistoryPaper] = useState<QuestionPaper | null>(null);
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -140,11 +148,55 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
     }
   };
 
+  const triggerFileDownload = (data: {
+    paper_code: string;
+    status: string;
+    watermark: string;
+    decrypted_content: string;
+  }) => {
+    const fileText = [
+      '============================================================',
+      'EXAMSENTINEL AI — CONFIDENTIAL QUESTION PAPER',
+      '============================================================',
+      `Paper Code : ${data.paper_code}`,
+      `Status     : ${data.status}`,
+      `Watermark  : ${data.watermark}`,
+      '------------------------------------------------------------',
+      '',
+      data.decrypted_content || 'No questions attached to this paper yet.',
+      '',
+      '------------------------------------------------------------',
+      'Audited and watermarked by ExamSentinel AI.',
+    ].join('\n');
+
+    const blob = new Blob([fileText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${data.paper_code}-watermarked.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleAccess = async (paperId: string, action: 'VIEW' | 'DOWNLOAD') => {
     setAccessingId(paperId);
     try {
       const res = await api.accessQuestionPaper(paperId, action);
       setAccessResult(res);
+      const nextPreview = {
+        action,
+        paper_code: res.paper_code,
+        status: res.status,
+        watermark: res.watermark || '',
+        decrypted_content: res.decrypted_content || 'No questions attached to this paper yet.',
+        message: res.message || '',
+      };
+      setPreviewData(nextPreview);
+      if (action === 'DOWNLOAD') {
+        triggerFileDownload(nextPreview);
+      }
       onPaperAccessed();
     } catch (err: any) {
       setAccessResult({
@@ -572,6 +624,68 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {previewData && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-2xl border border-indigo-500/40 p-5 space-y-4 max-h-[85vh] overflow-y-auto shadow-2xl">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <FileText className="h-4 w-4 text-indigo-400" />
+                  <h3 className="text-sm font-bold text-white">Paper Contents — {previewData.paper_code}</h3>
+                  <span
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                      previewData.action === 'DOWNLOAD'
+                        ? 'bg-indigo-950 text-indigo-300 border-indigo-600/60'
+                        : 'bg-cyan-950 text-cyan-300 border-cyan-600/60'
+                    }`}
+                  >
+                    {previewData.action}
+                  </span>
+                </div>
+                <p className="text-[11px] text-emerald-300 mt-1">{previewData.message}</p>
+              </div>
+              <button
+                onClick={() => setPreviewData(null)}
+                className="text-slate-400 hover:text-white shrink-0"
+                title="Close preview"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-4">
+              <pre className="whitespace-pre-wrap text-xs leading-relaxed text-slate-100 font-mono">
+                {previewData.decrypted_content}
+              </pre>
+            </div>
+
+            {previewData.watermark && (
+              <div className="rounded-lg bg-amber-950/30 border border-amber-500/35 px-3 py-2 text-[10.5px] font-mono text-amber-200 break-all">
+                Watermark: {previewData.watermark}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              {previewData.action === 'DOWNLOAD' && (
+                <button
+                  onClick={() => triggerFileDownload(previewData)}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Save File (.txt)</span>
+                </button>
+              )}
+              <button
+                onClick={() => setPreviewData(null)}
+                className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

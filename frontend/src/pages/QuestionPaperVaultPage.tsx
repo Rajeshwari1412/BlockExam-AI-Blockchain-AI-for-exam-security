@@ -50,7 +50,7 @@ export const QuestionPaperVaultPage: React.FC = () => {
 
       {error && <div className="p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">{error}</div>}
 
-      {loading ? (
+      {loading && papers.length === 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="soc-skeleton h-40" />
           <div className="soc-skeleton h-40" />
