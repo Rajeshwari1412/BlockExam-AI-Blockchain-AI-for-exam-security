@@ -309,3 +309,26 @@ export interface DashboardMetrics {
     benchmark: number;
   }>;
 }
+
+export interface MlModelStatus {
+  model_type: string;
+  estimators: number;
+  contamination: number;
+  features_tracked: number;
+  status: string;
+  baseline_features: string[];
+}
+
+export interface MlPredictionResponse {
+  is_anomaly: boolean;
+  raw_isolation_score: number;
+  normalized_score: number;
+  feature_contributions: Record<string, number>;
+  composite_risk: {
+    overall_risk_score: number;
+    risk_tier: RiskTier;
+    threat_category: string;
+    mitre_tactics?: string[];
+    risk_factors?: string[];
+  };
+}

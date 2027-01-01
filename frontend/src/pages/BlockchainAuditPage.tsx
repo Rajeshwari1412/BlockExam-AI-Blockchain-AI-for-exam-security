@@ -10,10 +10,14 @@ import { Boxes, ShieldCheck, RefreshCw, Award, GitBranch, List } from 'lucide-re
 
 interface BlockchainAuditPageProps {
   initialEventUuid?: string;
+  initialTab?: 'verify' | 'merkle' | 'explorer' | 'tamper' | 'credentials';
 }
 
-export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({ initialEventUuid = '' }) => {
-  const [activeTab, setActiveTab] = useState<'verify' | 'merkle' | 'explorer' | 'credentials'>('verify');
+export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({
+  initialEventUuid = '',
+  initialTab = 'explorer',
+}) => {
+  const [activeTab, setActiveTab] = useState<'verify' | 'merkle' | 'explorer' | 'tamper' | 'credentials'>(initialTab);
   const [records, setRecords] = useState<BlockchainRecord[]>([]);
   const [selectedUuid, setSelectedUuid] = useState<string>(initialEventUuid);
 
@@ -29,6 +33,10 @@ export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({ initia
   useEffect(() => {
     loadRecords();
   }, []);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (initialEventUuid) {
@@ -64,7 +72,16 @@ export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({ initia
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Verify &amp; Tamper Test</span>
+              <span>SHA-256 Verify</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('tamper')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                activeTab === 'tamper' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Boxes className="h-3.5 w-3.5" />
+              <span>Tamper Sandbox</span>
             </button>
             <button
               onClick={() => setActiveTab('merkle')}
@@ -108,7 +125,16 @@ export const BlockchainAuditPage: React.FC<BlockchainAuditPageProps> = ({ initia
       {activeTab === 'verify' && (
         <div className="space-y-6">
           <BlockchainVerifier initialEventUuid={selectedUuid} />
+        </div>
+      )}
+
+      {activeTab === 'tamper' && (
+        <div className="space-y-4">
+          <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-500/35 text-xs text-amber-200">
+            <strong>SIMULATED DEMONSTRATION:</strong> Modifying a record here alters the SQL database copy so you can re-verify against the anchored SHA-256 hash and observe <code className="font-mono">TAMPER_DETECTED</code>.
+          </div>
           <TamperDemoCard records={records} onTampered={(uuid) => setSelectedUuid(uuid)} />
+          <BlockchainVerifier initialEventUuid={selectedUuid} />
         </div>
       )}
 

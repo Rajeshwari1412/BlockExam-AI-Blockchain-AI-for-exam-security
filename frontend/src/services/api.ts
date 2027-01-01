@@ -17,7 +17,9 @@ import {
   ExamQuestionPublic,
   ExamSubmissionOut,
   CertificateVerificationResponse,
-  CreateExamInput
+  CreateExamInput,
+  MlModelStatus,
+  MlPredictionResponse
 } from '../types';
 
 const API_BASE_URL = (import.meta as any).env?.DEV ? '/api/v1' : 'http://localhost:8000/api/v1';
@@ -215,6 +217,20 @@ export const api = {
   },
   takeProctorAction: async (sessionId: string, action: 'WARN' | 'TERMINATE' | 'CLEAR') => {
     const res = await apiClient.post(`/exams/sessions/${sessionId}/proctor-action?action=${action}`);
+    return res.data;
+  },
+
+  // ML Threat Intelligence & XAI
+  getMlStatus: async (): Promise<MlModelStatus> => {
+    const res = await apiClient.get('/ml/status');
+    return res.data;
+  },
+  retrainMlModel: async (): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.post('/ml/retrain');
+    return res.data;
+  },
+  predictMlRisk: async (features: Record<string, number>): Promise<MlPredictionResponse> => {
+    const res = await apiClient.post('/ml/predict', features);
     return res.data;
   },
 
