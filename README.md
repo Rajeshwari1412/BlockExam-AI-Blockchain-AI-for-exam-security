@@ -1,190 +1,365 @@
-# ExamSentinel AI 🛡️⛓️🤖
+# ExamSentinel AI (BlockExam AI)
 
-**A Decentralized Blockchain and Agentic AI Framework for Proactive Insider Threat Detection in Examination Systems**
+A full-stack exam security and insider threat detection platform built with **FastAPI**, **React (TypeScript)**, **Scikit-learn**, and **Solidity**. It monitors activity inside an online examination system, flags suspicious behavior with explainable anomaly scoring, notifies analysts over WebSockets, and records SHA-256 event hashes on an Ethereum-compatible smart contract ledger so audit logs cannot be quietly altered.
 
 [![CI](https://github.com/Rajeshwari1412/BlockExam-AI-Blockchain-AI-for-exam-security/actions/workflows/ci.yml/badge.svg)](https://github.com/Rajeshwari1412/BlockExam-AI-Blockchain-AI-for-exam-security/actions/workflows/ci.yml)
-[![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/Frontend-React_18_TypeScript-61DAFB.svg?logo=react&logoColor=black)](https://react.dev)
-[![Solidity](https://img.shields.io/badge/Blockchain-Solidity_0.8.20-363636.svg?logo=solidity&logoColor=white)](https://soliditylang.org)
-[![Scikit-Learn](https://img.shields.io/badge/ML-Isolation_Forest-F7931E.svg?logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
-[![WebSocket](https://img.shields.io/badge/Real--Time-WebSockets-010101.svg?logo=websocket&logoColor=white)](https://websockets.readthedocs.io)
+![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/Frontend-React_18_%2B_TypeScript-61DAFB?logo=react&logoColor=black)
+![Solidity](https://img.shields.io/badge/Contract-Solidity_0.8.20-363636?logo=solidity&logoColor=white)
+![Scikit-Learn](https://img.shields.io/badge/ML-Isolation_Forest-F7931E?logo=scikit-learn&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
 ---
 
-## 📌 Executive Summary
+## Table of Contents
 
-**ExamSentinel AI** is a production-grade cybersecurity and examination integrity platform designed to proactively monitor user activities, detect anomalous insider behaviors, quantify risk through explainable machine learning, alert security analysts in real time, and anchor critical security events onto an immutable blockchain audit ledger.
-
-Unlike basic CRUD portals, **ExamSentinel AI** implements a **7-agent cooperative AI ensemble** paired with **Scikit-learn Isolation Forest unsupervised anomaly detection** and **Solidity EVM smart contracts** to create a tamper-evident defense ecosystem.
+- [Introduction](#introduction)
+- [Problem Statement](#problem-statement)
+- [Proposed Solution](#proposed-solution)
+- [Objectives](#objectives)
+- [Features](#features)
+- [Technology Stack](#technology-stack)
+- [System Architecture and Workflow](#system-architecture-and-workflow)
+- [Project Structure](#project-structure)
+- [Installation and Setup](#installation-and-setup)
+- [Demo Accounts](#demo-accounts)
+- [Implementation Details](#implementation-details)
+- [Testing and Verification](#testing-and-verification)
+- [Screenshots and Demo](#screenshots-and-demo)
+- [Challenges and Learnings](#challenges-and-learnings)
+- [Future Enhancements](#future-enhancements)
+- [Conclusion](#conclusion)
+- [Author](#author)
 
 ---
 
-## 🏛️ System Architecture
+## Introduction
 
+**ExamSentinel AI** (repository: **BlockExam AI**) is an academic cybersecurity project I built to explore how machine learning, multi-step analysis agents, and blockchain audit trails can work together to protect online examination systems.
+
+Most exam platforms only focus on authentication and basic database logging. If someone with legitimate internal access — like a compromised staff account or a rogue administrator — downloads question papers late at night or edits logs in the database, ordinary systems either miss it or cannot prove that it happened. I built this project to monitor exam activity as it happens, explain *why* an action looks risky, and verify whether audit records match their original cryptographic hash.
+
+**Who can use or learn from this project:**
+- **Universities and exam boards** looking for practical monitoring patterns around question paper vaults and staff accounts.
+- **Security analysts and students** who want a hands-on sandbox to see how Isolation Forest anomaly detection, Merkle proofs, TOTP MFA, and Solidity smart contracts fit together in one web app.
+- **Recruiters and evaluators** reviewing full-stack, ML, and Web3 integration in a single repository.
+
+---
+
+## Problem Statement
+
+High-stakes exams hold sensitive assets such as encrypted question papers, candidate rosters, and submitted answer sheets. The main real-world risks are:
+
+1. **Insider misuse and compromised credentials:** Staff accounts already have permission to view exam materials, so static login checks alone do not catch abnormal behavior (such as unusual IP addresses, new devices, after-hours vault access, or sudden bulk downloads).
+2. **Database log tampering:** When security logs live only in a standard SQL database, someone with elevated database privileges can modify or delete rows to hide evidence.
+3. **Hard-to-interpret alerts:** Raw anomaly scores from ML models do not tell an analyst what actually happened or what action to take next.
+
+---
+
+## Proposed Solution
+
+Instead of relying on a single rule check or a black-box ML score, ExamSentinel AI runs every logged activity through a layered pipeline:
+
+1. **Behavioral and rule monitoring:** Checks working hours, known IP addresses, device fingerprints, and event velocity against each user's baseline.
+2. **Explainable anomaly detection:** Uses a Scikit-learn `IsolationForest` trained on 10 behavioral features and calculates feature contributions so analysts can see which factors pushed the score up.
+3. **Correlated investigation:** Groups related events into an incident timeline with a root-cause hypothesis and suggested next steps. When a Gemini or OpenAI API key is set, the investigation agent can use an LLM for narrative synthesis; otherwise it falls back cleanly to a deterministic rule-based engine.
+4. **Tamper-evident blockchain ledger:** Hashes each important security event with SHA-256, anchors it to the `AuditLedger.sol` smart contract (with optional Merkle tree batching for compact inclusion proofs), and includes a tampering sandbox to prove mismatches are flagged immediately.
+
+---
+
+## Objectives
+
+- Monitor exam-system events across six distinct user roles using JWT authentication and optional RFC 6238 TOTP multi-factor authentication.
+- Detect unusual insider behavior using a 10-feature `IsolationForest` model and translate scores into a 0–100 risk level.
+- Organize analysis logic into seven focused agents coordinated by a single orchestrator.
+- Record canonical SHA-256 hashes of security events and exam submissions in `AuditLedger.sol` and support Merkle proof verification.
+- Push high-risk alerts to the dashboard in real time over WebSockets.
+- Provide an interactive 7-step threat simulator so anyone reviewing the project can watch the full detection, alert, investigation, and tamper-check lifecycle without manual setup.
+
+---
+
+## Features
+
+| Feature | What It Does |
+|---|---|
+| **Role-Based Access Control (RBAC)** | Supports 6 roles (`Super Admin`, `Security Analyst`, `Exam Admin`, `Question Paper Manager`, `Invigilator`, and `Candidate`) with JWT auth and password hashing via bcrypt/argon2. |
+| **TOTP Multi-Factor Authentication** | Generates RFC 6238 Base32 secrets, `otpauth://` URIs for Google Authenticator/Authy, and verifies 6-digit codes with constant-time comparison (`hmac.compare_digest`). |
+| **7-Agent Analysis Pipeline** | Runs monitoring, baseline comparison, ML anomaly detection, risk scoring + MITRE tagging, investigation, alerting, and blockchain auditing in sequence via `AgentOrchestrator`. |
+| **Explainable Isolation Forest ML** | Evaluates 10 features (time of day, after-hours flag, IP novelty, device novelty, velocity, failed-login burst, question paper access rate, download volume ratio, privilege weight, session duration ratio) and shows factor attribution in the UI. |
+| **Real-Time WebSocket Alerts** | Streams live alerts (`ws://localhost:8000/api/v1/ws`) to the SOC dashboard banner when risk exceeds the configured threshold (`AUTO_ALERT_THRESHOLD=65`). |
+| **Blockchain Audit Ledger & Merkle Proofs** | Anchors event hashes on `AuditLedger.sol` via Web3.py (with a local mock fallback for running without a live RPC node) and builds binary SHA-256 Merkle trees for batch inclusion proofs. |
+| **Interactive Tampering Sandbox** | Lets reviewers alter database records from the UI and re-verify against the anchored hash to see tamper detection in action. |
+| **Exam Terminal & Proctoring UI** | Includes exam creation, question paper vault views, a candidate exam terminal (with tab-switch tracking and hash-anchored submissions), and live proctoring views. |
+| **7-Step Threat Simulator** | Replays a realistic insider threat sequence (normal login → new device → proxy IP → after-hours access → restricted view → bulk download → role escalation) so evaluators can test the entire system quickly. |
+| **Optional LLM Forensic Copilot** | Supports Gemini (`gemini-2.5-flash` by default) or any OpenAI-compatible endpoint in `InvestigationAgent`, with automatic fallback to deterministic logic if no API key is configured. |
+
+---
+
+## Technology Stack
+
+| Layer | Technologies Used |
+|---|---|
+| **Backend** | Python 3.10+ (CI runs on 3.11), FastAPI, Uvicorn, Pydantic v2 (`ConfigDict` / `SettingsConfigDict`), SQLAlchemy, Alembic |
+| **Authentication & Security** | `python-jose` (JWT HS256), `passlib` / `bcrypt`, `argon2-cffi`, custom RFC 6238 TOTP module (`hmac`, `hashlib`, `base64`) |
+| **Machine Learning & Data** | Scikit-learn (`IsolationForest`), NumPy, Pandas, Joblib |
+| **Blockchain** | Solidity `^0.8.20`, Hardhat `2.22.2` (`@nomicfoundation/hardhat-toolbox`), Web3.py `>=6.15.0`, SHA-256 Merkle Tree |
+| **Frontend** | React 18, TypeScript, Vite 5, Tailwind CSS 3, Recharts, Axios, Lucide React |
+| **Database** | SQLite (default local fallback), PostgreSQL 16 (via Docker Compose / `DATABASE_URL`) |
+| **Real-Time & HTTP** | WebSockets, `httpx` |
+| **Testing & CI/CD** | Pytest, `pytest-asyncio`, Docker & Docker Compose, GitHub Actions (`ci.yml`) |
+
+---
+
+## System Architecture and Workflow
+
+```text
+                    +-------------------------------------------+
+                    |        React + TypeScript Frontend        |
+                    |  SOC Dashboard | Exams | Ledger | Sim     |
+                    +---------------------^---------------------+
+                                          |
+                                 REST API & WebSockets
+                                          |
+                    +---------------------v---------------------+
+                    |          FastAPI Application Core         |
+                    |   JWT + TOTP MFA + RBAC + Seeded Data     |
+                    +---------------------+---------------------+
+                                          |
+               +--------------------------+--------------------------+
+               |                                                     |
++--------------v--------------+                       +--------------v--------------+
+|    7-Agent AI Pipeline      |                       |   Blockchain Audit Layer    |
+|-----------------------------|                       |-----------------------------|
+| 1. Activity Monitoring      |                       | AuditLedger.sol (Solidity)  |
+| 2. Behavioral Analysis      |                       | SHA-256 Canonical Hashing   |
+| 3. Anomaly Detection (ML)   |                       | Merkle Tree Batch Proofs    |
+| 4. Threat Assessment        |                       | Mock Fallback (dev mode)    |
+| 5. Investigation (LLM/Rule) |                       +-----------------------------+
+| 6. Alert & Response (WS)    |
+| 7. Blockchain Audit         |
++--------------+--------------+
+               |
++--------------v--------------+
+| Scikit-learn IsolationForest|
+| 10-feature vector space     |
+| 0-100 risk score + factors  |
++-----------------------------+
 ```
-                               ┌────────────────────────────────────────┐
-                               │       ExamSentinel AI SOC Frontend     │
-                               │ React + TypeScript + Vite + Tailwind  │
-                               └───────────────────▲────────────────────┘
-                                                   │
-                                      (REST API & WebSockets)
-                                                   │
-                               ┌───────────────────▼────────────────────┐
-                               │        FastAPI Application Core        │
-                               │  JWT Auth + RBAC + Event Ingestion Hub │
-                               └───────────────────┬────────────────────┘
-                                                   │
-                ┌──────────────────────────────────┴─────────────────────────────────┐
-                │                                                                    │
-┌───────────────▼───────────────┐                                    ┌───────────────▼───────────────┐
-│     7-Agent AI Ensemble       │                                    │   EVM Smart Contract Ledger   │
-├───────────────────────────────┤                                    ├───────────────────────────────┤
-│ 1. Activity Monitoring Agent  │                                    │  Contract: AuditLedger.sol    │
-│ 2. Behavioral Analysis Agent  │                                    │  Hashing: Canonical SHA-256   │
-│ 3. Anomaly Detection Agent    │                                    │  Verification: Hash Match &   │
-│ 4. Threat Assessment Agent    │                                    │  Tamper-Detection Engine      │
-│ 5. Investigation Agent        │                                    └───────────────────────────────┘
-│ 6. Alert & Response Agent     │
-│ 7. Blockchain Audit Agent     │
-└───────────────┬───────────────┘
-                │
-┌───────────────▼───────────────┐
-│   ML Outlier Inference Core   │
-├───────────────────────────────┤
-│ • Scikit-Learn IsolationForest│
-│ • 10-Dimensional Vector Space │
-│ • Explainable Feature Impact  │
-│ • Dynamic 0-100 Risk Scorer   │
-└───────────────────────────────┘
+
+### Step-by-Step Request Workflow
+
+1. **Event occurs:** A user logs in, accesses a question paper, submits an exam, or triggers a step in the 7-step Threat Simulator.
+2. **Monitoring & Baseline Check:** `ActivityMonitoringAgent` validates the event (after-hours access, device/IP novelty) and `BehavioralAnalysisAgent` compares it against the user's historical profile.
+3. **ML Outlier Scoring:** `FeatureExtractor` builds a 10-number vector and passes it to `IsolationForestDetector`, which returns an anomaly score and per-feature contribution percentages.
+4. **Threat Assessment:** `ThreatAssessmentAgent` combines rule flags and ML output into a 0–100 risk score and assigns a threat category and MITRE-style tactic labels.
+5. **Investigation & Incident Creation:** `InvestigationAgent` formats a readable evidence summary, root-cause hypothesis, and suggested containment steps.
+6. **Real-Time Alerting:** If the risk score crosses the threshold (`> 65` by default), `AlertResponseAgent` raises an incident and broadcasts a live alert over WebSockets.
+7. **Cryptographic Anchoring:** `BlockchainAuditAgent` computes the canonical SHA-256 hash and anchors it on `AuditLedger.sol` (or stores a verifiable mock record if no local Hardhat node is running). Records can also be grouped into a Merkle batch for compact inclusion proofs.
+
+### 7-Step Progressive Threat Simulation
+
+```text
+Step 1: Normal login (office hours, known device)         -> LOW
+Step 2: Unrecognized device fingerprint                   -> MEDIUM
+Step 3: External/proxy IP switch                          -> MEDIUM
+Step 4: After-hours exam vault access                     -> HIGH
+Step 5: Restricted question paper access                  -> HIGH
+Step 6: Bulk question paper download                      -> CRITICAL
+Step 7: Privileged role modification attempt              -> CRITICAL
 ```
 
 ---
 
-## 🤖 7 Multi-Agent Cooperative Matrix
+## Project Structure
 
-| # | Agent Name | Primary Responsibility | Technical Implementation |
-|---|---|---|---|
-| **01** | **Activity Monitoring Agent** | Stream ingestion, telemetry validation & rule checks | Boundary evaluation, working hours verification, IP/device novelty check |
-| **02** | **Behavioral Analysis Agent** | Historical baseline comparison & habit deviation | Statistical profile comparator against 30-day baseline metrics |
-| **03** | **Anomaly Detection Agent** | Unsupervised multi-dimensional outlier detection | Scikit-learn `IsolationForest` (150 trees) + SHAP-inspired feature attribution |
-| **04** | **Threat Assessment Agent** | Composite 0–100 threat scoring & MITRE ATT&CK tagging | Multi-factor weighted risk engine categorizing exfiltration/privilege threats |
-| **05** | **Investigation Agent** | Human-explainable narrative & root-cause hypotheses | Chronological timeline synthesis + actionable containment suggestions |
-| **06** | **Alert & Response Agent** | Real-time WebSocket dispatch & incident grouping | Incident deduplication, threshold triggers (`>65`), live SOC alerts |
-| **07** | **Blockchain Audit Agent** | Cryptographic payload hashing & smart contract anchoring | Deterministic SHA-256 event canonicalization & on-chain verification |
-
----
-
-## ⛓️ Blockchain Cryptographic Audit Ledger
-
-ExamSentinel AI guarantees that security audit logs cannot be modified—even by rogue database administrators.
-
-1. **Event Ingestion**: When an exam asset (question paper) is accessed, an event payload is generated in the database.
-2. **Canonical SHA-256 Hashing**:
-   $$\text{Hash} = \text{SHA-256}(\text{UUID} \parallel \text{Type} \parallel \text{UserID} \parallel \text{ResourceID} \parallel \text{Timestamp} \parallel \text{IP} \parallel \text{Payload})$$
-3. **Smart Contract Storage**: The hash is anchored to `AuditLedger.sol` via `recordAuditEvent()`.
-4. **Interactive Tampering Sandbox**: The built-in SOC UI allows injecting database mutations to prove that the ledger immediately flags tampering.
-
----
-
-## 🎯 Progressive Threat Demonstration Scenario
-
-The platform includes a 7-step threat simulation engine that demonstrates the complete end-to-end detection and response lifecycle:
-
+```text
+BlockExam-AI-Blockchain-AI-for-exam-security/
+├── .github/workflows/ci.yml        # GitHub Actions CI: pytest, Vite build, Hardhat compile/test
+├── .env.example                    # Template for local environment variables
+├── docker-compose.yml              # Runs PostgreSQL 16, Hardhat node, FastAPI backend, and frontend
+├── start.bat / start.sh            # Convenience startup scripts (Windows / Linux & macOS)
+├── backend/
+│   ├── Dockerfile
+│   ├── requirements.txt            # FastAPI, SQLAlchemy, Scikit-learn, Web3, Pytest, etc.
+│   ├── app/
+│   │   ├── main.py                 # FastAPI app entrypoint, lifespan seeding, ML warm-up
+│   │   ├── agents/                 # 7 agents + AgentOrchestrator
+│   │   ├── api/
+│   │   │   ├── router.py           # Combines all v1 routers
+│   │   │   └── v1/                 # auth, exams, activities, ml_threats, agents, incidents,
+│   │   │                           # blockchain, simulation, dashboard, ws
+│   │   ├── blockchain/             # web3_client.py, merkle_tree.py, AuditLedgerABI.json
+│   │   ├── core/                   # config.py, database.py, security.py, totp.py, websocket_manager.py
+│   │   ├── ml/                     # feature_extractor.py, isolation_forest_detector.py, risk_scorer.py
+│   │   ├── models/                 # SQLAlchemy ORM models
+│   │   ├── schemas/                # Pydantic v2 request/response schemas
+│   │   └── services/               # activity, blockchain, incident, and simulator services
+│   └── tests/                      # 15 pytest tests (agents, auth, exams/blockchain, ML, Merkle/MFA/AI)
+├── blockchain/
+│   ├── hardhat.config.js
+│   ├── package.json
+│   ├── contracts/AuditLedger.sol   # Solidity smart contract for immutable audit hashes
+│   ├── scripts/deploy.js           # Deployment script for local Hardhat node
+│   └── test/AuditLedger.test.js    # Smart contract unit tests
+└── frontend/
+    ├── Dockerfile
+    ├── package.json
+    ├── vite.config.ts
+    └── src/
+        ├── App.tsx                 # Route layout and navigation
+        ├── context/                # AuthContext, ThemeContext, WebSocketContext
+        ├── services/api.ts         # Axios client pointing to backend API
+        ├── types/index.ts          # Shared TypeScript interfaces
+        ├── components/
+        │   ├── blockchain/         # BlockExplorerTable, BlockchainVerifier, MerkleProofPanel, TamperDemoCard
+        │   ├── dashboard/          # MetricCards, NetworkTopologyMap, AgentNetworkGraph, charts, XAI modal
+        │   ├── exams/              # ExamList, CreateExamModal, CandidateExamTerminal, QuestionPaperVault, proctoring
+        │   ├── incidents/          # AnalystActionModal, EvidenceViewer, ForensicReportModal, IncidentTimeline
+        │   ├── layout/             # Navbar, Sidebar, LiveAlertBanner, MFASetupModal, GuideModal
+        │   └── simulator/          # ScenarioRunner, ThreatStepTimeline
+        └── pages/                  # Login, Dashboard, Activities, Agents, Exams, Incidents,
+                                    # BlockchainAudit, ThreatSimulator
 ```
-Step 1: Normal Login (Office hours, registered campus device) ─────────► Risk: LOW (10-25)
-   │
-Step 2: New Device Fingerprint (Unrecognized hardware / Kali user-agent) ─► Risk: MEDIUM (35-50)
-   │
-Step 3: Anomalous Geo-IP Switch (External Tor / Proxy exit IP) ────────► Risk: MEDIUM (45-60)
-   │
-Step 4: After-Hours Exam Vault Access (02:45 AM request) ─────────────► Risk: HIGH (65-75)
-   │
-Step 5: Restricted Question Paper Decryption Stream (Unapproved view) ──► Risk: HIGH (70-80)
-   │
-Step 6: Bulk Question Paper Download (18x baseline volume exfiltration) ─► Risk: CRITICAL (85-95)
-   │
-Step 7: Privileged Role Modification (Role elevation attempt) ─────────► Risk: CRITICAL (90-98)
-   │
-   ├──► Multi-Agent Pipeline Correlates Chronological Events
-   ├──► Real-Time WebSocket Alerts Broadcasted to SOC
-   ├──► Security Incident Dossier Compiled with Root Cause Hypothesis
-   ├──► Human-in-the-Loop Analyst Triage (Quarantine User / Lock Vault)
-   └──► Blockchain Integrity Verified & Database Tamper Detected
-```
 
 ---
 
-## 👥 Role-Based Access Control (RBAC)
-
-The system includes pre-seeded demo accounts for all 6 roles with 1-click switching in the UI:
-
-| Role | Demo Email | Password | Primary Permissions |
-|---|---|---|---|
-| **Super Admin** | `superadmin@examsentinel.edu` | `Sentinel@2026` | Full system control, role permissions, emergency lockdown |
-| **Security Analyst** | `analyst@examsentinel.edu` | `Sentinel@2026` | SOC dashboard, incident investigation, quarantine actions |
-| **Exam Admin** | `examadmin@examsentinel.edu` | `Sentinel@2026` | Exam scheduling, question banks, candidate rosters |
-| **Question Paper Manager** | `qp.manager@examsentinel.edu` | `Sentinel@2026` | Question paper vault, encryption, watermark generation |
-| **Invigilator** | `invigilator.alpha@examsentinel.edu` | `Sentinel@2026` | Exam session monitoring, candidate seating |
-| **Candidate** | `candidate.01@examsentinel.edu` | `Sentinel@2026` | Examination taking, response submissions |
-
----
-
-## 🚀 Quick Start Guide
+## Installation and Setup
 
 ### Prerequisites
-- **Python 3.10+**
-- **Node.js 18+** & **npm**
+- **Python 3.10+** (tested locally on Python 3.12; CI uses Python 3.11)
+- **Node.js 18+** and **npm** (CI uses Node.js 20)
+- **Docker** *(optional, for running PostgreSQL + Hardhat + backend + frontend together)*
 
-### Option 1: 1-Click Launch (Windows / Linux)
-On Windows:
-```cmd
-start.bat
-```
+### 1. Clone the Repository
 
-On Linux / macOS:
 ```bash
-chmod +x start.sh
-./start.sh
+git clone https://github.com/Rajeshwari1412/BlockExam-AI-Blockchain-AI-for-exam-security.git
+cd BlockExam-AI-Blockchain-AI-for-exam-security
 ```
 
-### Option 2: Manual Start
-#### 1. Backend Setup
+### 2. Configure Environment Variables (Optional for Local Dev)
+
+Copy `.env.example` to `.env` if you want to customize settings:
+
+```bash
+cp .env.example .env
+```
+
+Key variables:
+- `DATABASE_URL` — defaults to `sqlite:///./examsentinel.db`; set a PostgreSQL URL if running Postgres.
+- `SECRET_KEY` — replace the dev default before any shared/public deployment.
+- `BLOCKCHAIN_RPC_URL` / `BLOCKCHAIN_CONTRACT_ADDRESS` / `BLOCKCHAIN_PRIVATE_KEY` — local Hardhat node values. *(The private key in `.env.example` is Hardhat's well-known public local test account #0 — never use it on a real network.)*
+- `ENABLE_MOCK_BLOCKCHAIN_FALLBACK` — `True` lets you run and test the entire app without a running Hardhat node.
+- `GEMINI_API_KEY` or `OPENAI_API_KEY` — optional; if left empty, `InvestigationAgent` automatically uses its deterministic investigation engine.
+
+> `.env` is listed in `.gitignore` so secrets are not committed to Git.
+
+### 3. Quick Start (1-Click Scripts)
+
+- **Windows:**
+  ```cmd
+  start.bat
+  ```
+- **Linux / macOS:**
+  ```bash
+  chmod +x start.sh
+  ./start.sh
+  ```
+
+### 4. Manual Start
+
+**Backend:**
 ```bash
 cd backend
 python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
-#### 2. Frontend Setup
+On first startup, `main.py` automatically creates the database tables, seeds demo accounts/exams, and loads (or trains) the baseline `IsolationForest` model.
+
+**Frontend (new terminal):**
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-#### 3. Access Points
-- **SOC Dashboard UI**: [http://localhost:5173](http://localhost:5173)
-- **FastAPI Interactive Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **WebSocket Feed**: `ws://localhost:8000/api/v1/ws`
+**Local Blockchain Node (optional, new terminal):**
+```bash
+cd blockchain
+npm install
+npx hardhat node
+# In another terminal:
+npx hardhat run scripts/deploy.js --network localhost
+```
+
+### 5. Docker Compose
+
+```bash
+docker compose up --build
+```
+
+Access points:
+- **SOC Frontend (Vite dev):** `http://localhost:5173` *(or `http://localhost:3000` under Docker)*
+- **FastAPI Swagger Docs:** `http://localhost:8000/docs`
+- **ReDoc:** `http://localhost:8000/redoc`
+- **WebSocket Feed:** `ws://localhost:8000/api/v1/ws`
 
 ---
 
-## 🧪 Testing & Verification
+## Demo Accounts
 
-### Run Pytest Backend Test Suite
+The backend seeds sample accounts for all six roles (with quick login support in the UI) so the app is ready to explore right after startup:
+
+| Role | Demo Email | Password | Main Permissions |
+|---|---|---|---|
+| **Super Admin** | `superadmin@examsentinel.edu` | `Sentinel@2026` | Full system access, role management, lockdown actions |
+| **Security Analyst** | `analyst@examsentinel.edu` | `Sentinel@2026` | SOC dashboard, incident triage, quarantine controls |
+| **Exam Admin** | `examadmin@examsentinel.edu` | `Sentinel@2026` | Exam scheduling, question banks, candidate rosters |
+| **Question Paper Manager** | `qp.manager@examsentinel.edu` | `Sentinel@2026` | Question paper vault and access tracking |
+| **Invigilator** | `invigilator.alpha@examsentinel.edu` | `Sentinel@2026` | Exam session monitoring and proctoring view |
+| **Candidate** | `candidate.01@examsentinel.edu` | `Sentinel@2026` | Taking exams and viewing anchored submissions |
+
+---
+
+## Implementation Details
+
+- **7-Agent Orchestrator (`backend/app/agents/`):** Each agent extends `BaseAgent` and focuses on one task — monitoring, behavioral comparison, ML outlier scoring, risk assessment, investigation, alert dispatch, and blockchain auditing. Separating them made it much easier to test each step and swap the investigation narrative between deterministic rules and an optional LLM.
+- **ML Baseline (`isolation_forest_detector.py`):** Because real confidential exam intrusion logs are unavailable for student projects, the detector trains a singleton `IsolationForest` on 5,000 synthetic normal activity rows across 10 features (and saves it with `joblib` so it only trains once).
+- **Smart Contract (`blockchain/contracts/AuditLedger.sol`):**
+  - `recordAuditEvent(eventId, eventType, userId, recordHash, metadataUri)` — owner/authorized anchorer only; prevents duplicate `eventId` entries.
+  - `verifyEventHash(eventId, claimedHash)` — compares `keccak256` digests of stored vs. claimed hashes and returns validity, timestamp, block number, and anchorer address.
+  - `getAuditEvent`, `getEventCount`, `getEventIdByIndex`, `setAuthorizedAnchorer`, and `transferOwnership`.
+- **Merkle Tree (`backend/app/blockchain/merkle_tree.py`):** Builds a deterministic SHA-256 binary tree (duplicating the trailing node on odd layers) to generate and verify compact sibling inclusion proofs for batched audit records.
+- **TOTP MFA (`backend/app/core/totp.py`):** Implements RFC 6238 6-digit HMAC-SHA1 codes with a `±1` time-step window and constant-time comparison without adding heavy external MFA dependencies.
+- **API Routers (`backend/app/api/v1/`):** Organizes REST and WebSocket routes cleanly into `auth`, `exams`, `activities`, `ml_threats`, `agents`, `incidents`, `blockchain`, `simulation`, `dashboard`, and `ws`.
+
+---
+
+## Testing and Verification
+
+### Backend (`pytest`)
 ```bash
 cd backend
 python -m pytest tests -v
 ```
-*Outputs: 100% passing tests for Authentication, JWT, ML Isolation Forest, Multi-Agent Orchestrator, and Blockchain Tamper Verification.*
+Current test suite covers **15 tests** across:
+- `test_agents.py` — orchestrator pipeline, blockchain hashing & tamper detection
+- `test_auth.py` — password hashing, JWT generation, register/login flow
+- `test_exams_blockchain.py` — seeded exams/questions, submission anchoring & verification
+- `test_ml_anomaly.py` — feature extraction, Isolation Forest prediction, risk scorer & MITRE mapping
+- `test_new_technologies.py` — Merkle tree proofs & tamper rejection, batch anchoring, RFC 6238 TOTP, MFA lifecycle API, investigation agent endpoint
 
-### Run Frontend Production Build Validation
+*(Verified locally: `15 passed in 9.85s`, 0 warnings after migrating schemas to Pydantic v2 `ConfigDict` / `SettingsConfigDict`.)*
+
+### Frontend Production Build
 ```bash
 cd frontend
 npm run build
 ```
+*(Verified locally: `tsc && vite build` succeeds cleanly — 2,379 modules transformed.)*
 
-### Run Smart Contract Tests (Hardhat)
+### Smart Contracts (Hardhat)
 ```bash
 cd blockchain
 npm install
@@ -192,73 +367,58 @@ npx hardhat compile
 npx hardhat test
 ```
 
-### Option 3: Docker Compose
-```bash
-docker compose up --build
-```
+### Continuous Integration
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all three checks automatically on every push and pull request to `main`.
 
 ---
 
-## 📁 Project Structure
+## Screenshots and Demo
 
-```text
-BlockExam-AI-Blockchain-AI-for-exam-security/
-├── .github/workflows/ci.yml   # GitHub Actions CI (pytest + Vite build + Hardhat)
-├── backend/                   # FastAPI core, 7-agent AI orchestrator, Isolation Forest ML, Merkle tree, TOTP MFA
-│   ├── app/agents/            # 7 cooperative agents + orchestrator
-│   ├── app/api/v1/            # REST & WebSocket endpoints
-│   ├── app/blockchain/        # Merkle tree, Web3 client, ABI
-│   ├── app/core/              # Config, database, JWT security, TOTP, WebSocket manager
-│   ├── app/ml/                # Feature extractor, Isolation Forest detector, risk scorer
-│   ├── app/models/ & schemas/ # SQLAlchemy models & Pydantic schemas
-│   ├── app/services/          # Activity, blockchain, incident & threat simulator services
-│   └── tests/                 # Pytest test suite (auth, agents, ML, blockchain, new tech)
-├── blockchain/                # Hardhat workspace & Solidity AuditLedger.sol
-│   ├── contracts/AuditLedger.sol
-│   ├── scripts/deploy.js
-│   └── test/AuditLedger.test.js
-├── frontend/                  # React 18 + TypeScript + Vite + Tailwind SOC UI
-│   └── src/
-│       ├── components/        # blockchain, dashboard, exams, incidents, layout, simulator
-│       ├── context/           # AuthContext, ThemeContext, WebSocketContext
-│       ├── pages/             # Login, Dashboard, Exams, Incidents, Blockchain Audit, Simulator
-│       └── services/api.ts
-├── docker-compose.yml
-├── start.bat / start.sh
-└── .env.example
-```
+Add screenshots and links from your local run or deployment here:
+
+- **Live Demo:** *(Add deployed URL here, if hosted)*
+- **Demo Video:** *(Add YouTube / Loom walkthrough link here)*
+
+| Screen | Placeholder |
+|---|---|
+| Login & Role Switcher / MFA Modal | `docs/screenshots/01-login.png` |
+| SOC Security Dashboard & Topology Map | `docs/screenshots/02-dashboard.png` |
+| 7-Step Threat Simulator | `docs/screenshots/03-simulator.png` |
+| Incident Detail & Forensic Explanation | `docs/screenshots/04-incident.png` |
+| Blockchain Ledger, Tamper Demo & Merkle Proof | `docs/screenshots/05-blockchain.png` |
+| Candidate Exam Terminal & Proctoring Grid | `docs/screenshots/06-exams.png` |
 
 ---
 
-## 📜 Smart Contract Specification (`AuditLedger.sol`)
+## Challenges and Learnings
 
-```solidity
-function recordAuditEvent(
-    string calldata eventId,
-    string calldata eventType,
-    string calldata userId,
-    string calldata recordHash,
-    string calldata metadataUri
-) external onlyAuthorized returns (bool);
-
-function verifyEventHash(
-    string calldata eventId,
-    string calldata claimedHash
-) external view returns (
-    bool isValid,
-    string memory storedHash,
-    uint256 timestamp,
-    uint256 blockNumber,
-    address anchoredBy
-);
-```
+- **Making anomaly scores understandable:** A raw `IsolationForest` output is not useful on its own during an exam incident. Building per-feature attribution and combining it with clear rule flags made alerts far easier to explain.
+- **Handling offline vs. live blockchain execution:** Requiring every reviewer to run a local Ethereum node first makes demos fragile. Designing a clean mock fallback alongside `Web3.py` and `AuditLedger.sol` kept the verification workflow easy to test while preserving real Solidity contract support.
+- **Edge cases in Merkle trees:** Odd numbers of event hashes at any tree level required deterministic padding (duplicating the trailing node) so proof generation and verification always produce the exact same root.
+- **Keeping config and CI accurate:** Replacing an outdated, mismatched Django CI workflow with a real 3-job workflow (`pytest`, `tsc && vite build`, Hardhat) and migrating all Pydantic schemas from `class Config` to `ConfigDict` / `SettingsConfigDict` removed deprecation warnings and duplicate schema definitions.
+- **Protecting secrets in Git:** Adding `.env` and `.env.*` rules (while keeping `.env.example`) prevents accidental commits of real LLM or JWT keys.
 
 ---
 
-## 🎓 Academic / Capstone Project Notes
-* **Topic**: Decentralized Security & Agentic AI Framework for Insider Threat Mitigation in High-Stakes Exam Systems.
-* **Key Innovations**:
-  1. Multi-Agent cooperative reasoning eliminating single-point failure in threat scoring.
-  2. Explainable Isolation Forest ML with factor attribution (avoiding "black-box" decisions).
-  3. Smart contract immutable verification ensuring audit integrity against internal database manipulation.
-  4. Human-in-the-loop analyst triage adhering to ethical cybersecurity standards.
+## Future Enhancements
+
+- Train and evaluate the anomaly detector on anonymized, real-world exam telemetry rather than synthetic baseline distributions.
+- Deploy `AuditLedger.sol` to a public Ethereum testnet (such as Sepolia) with automated contract verification and gas-cost tracking.
+- Replace the local WebSocket in-memory manager with Redis Pub/Sub so multiple backend workers can broadcast alerts reliably.
+- Store encrypted question papers in object storage (S3/MinIO) or IPFS rather than only metadata URIs.
+- Add automated end-to-end UI tests (e.g., Playwright) and tighten CORS origins strictly to environment-configured domains in production.
+- Split the frontend bundle with dynamic imports to clear Vite's >500 kB chunk-size notice.
+
+---
+
+## Conclusion
+
+Building ExamSentinel AI brought together backend API design, unsupervised machine learning, cryptographic hashing, smart contracts, real-time messaging, and React TypeScript UI work inside a single cohesive project. More importantly, it gave me practical experience with why security tools need both **explainability** (so humans can trust and act on alerts) and **integrity guarantees** (so audit trails stay verifiable after the fact).
+
+---
+
+## Author
+
+- **Rajeshwari** — GitHub: [@Rajeshwari1412](https://github.com/Rajeshwari1412)
+- **Repository:** [BlockExam-AI-Blockchain-AI-for-exam-security](https://github.com/Rajeshwari1412/BlockExam-AI-Blockchain-AI-for-exam-security)
+- **Contributions:** Issues and pull requests are welcome for learning improvements, bug fixes, or documentation updates.
