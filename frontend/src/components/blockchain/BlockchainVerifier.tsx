@@ -64,6 +64,8 @@ export const BlockchainVerifier: React.FC<BlockchainVerifierProps> = ({ initialE
           className={`p-5 rounded-xl border font-mono text-xs space-y-4 animate-fade-in ${
             result.is_valid
               ? 'bg-emerald-950/30 border-emerald-500/50'
+              : result.status === 'NOT_ANCHORED'
+              ? 'bg-amber-950/35 border-amber-500/50'
               : 'bg-rose-950/40 border-rose-500/60 shadow-lg shadow-rose-950/50'
           }`}
         >
@@ -71,48 +73,72 @@ export const BlockchainVerifier: React.FC<BlockchainVerifierProps> = ({ initialE
             <div className="flex items-center gap-2">
               {result.is_valid ? (
                 <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+              ) : result.status === 'NOT_ANCHORED' ? (
+                <Search className="h-5 w-5 text-amber-400" />
               ) : (
                 <ShieldAlert className="h-5 w-5 text-rose-500 animate-pulse" />
               )}
-              <span className={`font-bold text-sm ${result.is_valid ? 'text-emerald-300' : 'text-rose-400'}`}>
+              <span
+                className={`font-bold text-sm ${
+                  result.is_valid
+                    ? 'text-emerald-300'
+                    : result.status === 'NOT_ANCHORED'
+                    ? 'text-amber-300'
+                    : 'text-rose-400'
+                }`}
+              >
                 {result.status === 'VERIFIED_AUTHENTIC'
                   ? 'CRYPTOGRAPHICALLY VERIFIED & AUTHENTIC'
+                  : result.status === 'NOT_ANCHORED'
+                  ? 'EVENT NOT FOUND ON LEDGER'
                   : 'TAMPER DETECTED: CRYPTOGRAPHIC HASH MISMATCH'}
               </span>
             </div>
-            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">
-              Block #{result.block_number}
-            </span>
-          </div>
-
-          <div className="space-y-2 text-slate-300">
-            <div>
-              <span className="text-slate-400">On-Chain Smart Contract Hash:</span>
-              <div className="p-2 rounded bg-slate-950 border border-slate-800 text-indigo-300 break-all select-all mt-1">
-                {result.ledger_hash || 'None'}
-              </div>
-            </div>
-
-            <div>
-              <span className="text-slate-400">Current Computed Database Payload Hash:</span>
-              <div className="p-2 rounded bg-slate-950 border border-slate-800 text-cyan-300 break-all select-all mt-1">
-                {result.current_computed_hash || 'None'}
-              </div>
-            </div>
-
-            <div>
-              <span className="text-slate-400">Blockchain Transaction:</span>
-              <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                Tx: {result.transaction_hash}
-              </div>
-            </div>
-
-            {result.discrepancy_details && (
-              <div className="p-3 rounded-lg bg-rose-900/30 border border-rose-700/60 text-rose-200 mt-2">
-                <span className="font-bold">FORENSIC DISCREPANCY:</span> {result.discrepancy_details}
-              </div>
+            {result.status !== 'NOT_ANCHORED' && (
+              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">
+                Block #{result.block_number}
+              </span>
             )}
           </div>
+
+          {result.status === 'NOT_ANCHORED' ? (
+            <div className="p-3 rounded-lg bg-amber-900/25 border border-amber-700/50 text-amber-100 leading-relaxed">
+              No ledger entry matches <strong className="text-white">{eventUuid}</strong>. Open the{' '}
+              <strong>Ledger Records</strong> tab and copy an exact <strong>Event UUID</strong> (for example,{' '}
+              <code className="px-1 py-0.5 rounded bg-slate-950 text-indigo-300">PAPER-SEAL-…</code>,{' '}
+              <code className="px-1 py-0.5 rounded bg-slate-950 text-indigo-300">PAPER-FILE-…</code>, or{' '}
+              <code className="px-1 py-0.5 rounded bg-slate-950 text-indigo-300">EVT-…</code>) — not an event type name.
+            </div>
+          ) : (
+            <div className="space-y-2 text-slate-300">
+              <div>
+                <span className="text-slate-400">On-Chain Smart Contract Hash:</span>
+                <div className="p-2 rounded bg-slate-950 border border-slate-800 text-indigo-300 break-all select-all mt-1">
+                  {result.ledger_hash || 'None'}
+                </div>
+              </div>
+
+              <div>
+                <span className="text-slate-400">Current Computed Database Payload Hash:</span>
+                <div className="p-2 rounded bg-slate-950 border border-slate-800 text-cyan-300 break-all select-all mt-1">
+                  {result.current_computed_hash || 'None'}
+                </div>
+              </div>
+
+              <div>
+                <span className="text-slate-400">Blockchain Transaction:</span>
+                <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                  Tx: {result.transaction_hash}
+                </div>
+              </div>
+
+              {result.discrepancy_details && (
+                <div className="p-3 rounded-lg bg-rose-900/30 border border-rose-700/60 text-rose-200 mt-2">
+                  <span className="font-bold">FORENSIC DISCREPANCY:</span> {result.discrepancy_details}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
