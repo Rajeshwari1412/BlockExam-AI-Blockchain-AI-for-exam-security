@@ -436,13 +436,8 @@ async def access_question_paper(
     paper_id: str,
     action: str = "VIEW",
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(*PAPER_READERS)),
+    current_user: User = Depends(require_roles(*PAPER_MANAGERS)),
 ):
-    if action.upper() == "DOWNLOAD" and current_user.role not in PAPER_MANAGERS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Question Paper Managers or Super Admins may download encrypted papers.",
-        )
 
     qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
     if not qp:
@@ -1125,8 +1120,9 @@ def get_exam_detail(
         "candidate_count": len(candidates),
     }
 
-    # Only authorized staff see question bank & sealed question paper metadata
-    if current_user.role in PAPER_READERS:
+    # Only Question Paper Manager / Super Admin see actual question contents;
+    # Exam Admin / Security Analyst see sealed paper metadata only.
+    if current_user.role in PAPER_MANAGERS:
         questions = db.query(Question).filter(Question.exam_id == exam.id).all()
         payload["questions"] = [
             {
@@ -1136,10 +1132,11 @@ def get_exam_detail(
                 "options": json.loads(q.options_json) if q.options_json else [],
                 "marks": q.marks,
                 "difficulty": q.difficulty,
-                "correct_answer": q.correct_answer if current_user.role in PAPER_MANAGERS else None,
+                "correct_answer": q.correct_answer,
             }
             for q in questions
         ]
+    if current_user.role in PAPER_READERS:
         papers = db.query(QuestionPaper).filter(QuestionPaper.exam_id == exam.id).all()
         payload["question_papers"] = [
             {

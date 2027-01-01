@@ -133,10 +133,17 @@ def test_question_paper_manager_permissions(client_and_tokens):
     hist = client.get(f"/api/v1/exams/papers/{first_paper_id}/access-history", headers=qp)
     assert hist.status_code == 200
 
-    # Exam Admin & Invigilator CANNOT seal papers or create raw draft papers
+    # Exam Admin & Invigilator CANNOT seal papers, create raw draft papers, or view decrypted contents
     assert client.post(f"/api/v1/exams/papers/{new_paper_id}/seal", headers=exam_admin).status_code == 403
     assert client.get("/api/v1/exams/papers/vault", headers=invig).status_code == 403
     assert client.post(f"/api/v1/exams/papers/access/{first_paper_id}?action=DOWNLOAD", headers=exam_admin).status_code == 403
+    assert client.post(f"/api/v1/exams/papers/access/{first_paper_id}?action=VIEW", headers=exam_admin).status_code == 403
+    assert client.post(f"/api/v1/exams/papers/access/{first_paper_id}?action=VIEW", headers=tokens["analyst"]).status_code == 403
+    # Exam Admin / Analyst do NOT receive confidential questions on GET /exams/{id}, only paper metadata
+    ea_detail = client.get(f"/api/v1/exams/{first_exam_id}", headers=exam_admin)
+    assert ea_detail.status_code == 200
+    assert "questions" not in ea_detail.json()
+    assert "question_papers" in ea_detail.json()
 
     # QP Manager CANNOT access live proctoring
     assert client.get("/api/v1/exams/sessions/live", headers=qp).status_code == 403

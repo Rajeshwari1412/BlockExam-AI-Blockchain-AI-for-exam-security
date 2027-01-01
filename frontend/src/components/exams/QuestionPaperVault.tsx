@@ -501,7 +501,7 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
           <p className="text-xs text-slate-400 font-mono mt-0.5">
             {canManagePapers
               ? 'Full management: create papers, add questions, seal hashes on blockchain, download encrypted copies, and inspect access logs.'
-              : 'Read-only audited view — download and sealing are restricted to Question Paper Managers.'}
+              : 'Metadata-only audit view — decrypted question contents, downloads, and sealing are restricted to Question Paper Managers and Super Admins.'}
           </p>
         </div>
         {canManagePapers && (
@@ -642,16 +642,16 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
               </div>
 
               <div className="space-y-2 pt-2 border-t border-slate-800/60">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => handleAccess(qp.id, 'VIEW')}
-                    disabled={accessingId === qp.id || isLocked}
-                    className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono font-medium flex items-center justify-center gap-1.5 disabled:opacity-50"
-                  >
-                    <Eye className="h-3.5 w-3.5 text-cyan-400" />
-                    <span>View</span>
-                  </button>
-                  {canManagePapers && (
+                {canManagePapers ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleAccess(qp.id, 'VIEW')}
+                      disabled={accessingId === qp.id || isLocked}
+                      className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono font-medium flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-cyan-400" />
+                      <span>View</span>
+                    </button>
                     <button
                       onClick={() => handleAccess(qp.id, 'DOWNLOAD')}
                       disabled={accessingId === qp.id || isLocked}
@@ -660,8 +660,13 @@ export const QuestionPaperVault: React.FC<QuestionPaperVaultProps> = ({ papers, 
                       <Download className="h-3.5 w-3.5" />
                       <span>Download</span>
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="py-1.5 px-2.5 rounded-lg bg-slate-900/80 border border-slate-800 text-[10.5px] font-mono text-slate-400 flex items-center justify-center gap-1.5">
+                    <Lock className="h-3 w-3 text-indigo-400" />
+                    <span>Metadata Only — Contents Sealed</span>
+                  </div>
+                )}
 
                 {canManagePapers && (
                   <div className="flex items-center gap-2">
