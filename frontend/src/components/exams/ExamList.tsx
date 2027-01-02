@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, CalendarClock, Clock, FileSpreadsheet, Laptop, Plus, ShieldCheck, UserPlus, X } from 'lucide-react';
+import { Award, CalendarClock, Clock, FileSpreadsheet, Laptop, Plus, ShieldCheck, Trash2, UserCheck, UserPlus, Users, X } from 'lucide-react';
 import { Examination, User } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -76,6 +76,123 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
   const [assignNotice, setAssignNotice] = useState('');
   const [assignError, setAssignError] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
+
+  const [listFeedback, setListFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [rosterExam, setRosterExam] = useState<Examination | null>(null);
+  const [rosterRows, setRosterRows] = useState<Array<{
+    id: string;
+    full_name: string;
+    email: string;
+    enrollment_no: string;
+    seat_number: string;
+    status: string;
+  }>>([]);
+  const [rosterLoading, setRosterLoading] = useState(false);
+
+  const [invigExam, setInvigExam] = useState<Examination | null>(null);
+  const [allInvigilators, setAllInvigilators] = useState<User[]>([]);
+  const [initialInvigIds, setInitialInvigIds] = useState<string[]>([]);
+  const [selectedInvigIds, setSelectedInvigIds] = useState<string[]>([]);
+  const [invigRoom, setInvigRoom] = useState('Main Hall');
+  const [invigNotice, setInvigNotice] = useState('');
+  const [invigError, setInvigError] = useState('');
+  const [invigSaving, setInvigSaving] = useState(false);
+
+  const canViewRoster =
+    role === 'Super Admin' || role === 'Exam Admin' || role === 'Invigilator' || role === 'Security Analyst';
+
+  const openRosterModal = async (exam: Examination) => {
+    setRosterExam(exam);
+    setRosterLoading(true);
+    try {
+      const rows = await api.getExamCandidates(exam.id);
+      setRosterRows(rows);
+    } catch {
+      setRosterRows([]);
+    } finally {
+      setRosterLoading(false);
+    }
+  };
+
+  const openInvigilatorModal = async (exam: Examination) => {
+    setInvigExam(exam);
+    setInvigNotice('');
+    setInvigError('');
+    setInvigRoom('Main Hall');
+    try {
+      const [users, assigned] = await Promise.all([
+        api.getUsers(),
+        api.getExamInvigilators(exam.id),
+      ]);
+      const invs = users.filter((u) => u.role === 'Invigilator');
+      const ids = assigned.map((a: any) => a.user_id);
+      setAllInvigilators(invs);
+      setInitialInvigIds(ids);
+      setSelectedInvigIds(ids);
+      if (assigned.length > 0 && assigned[0].room_label) {
+        setInvigRoom(assigned[0].room_label);
+      }
+    } catch (err: any) {
+      setInvigError(err?.response?.data?.detail || 'Failed to load invigilators.');
+    }
+  };
+
+  const handleSaveInvigilators = async () => {
+    if (!invigExam) return;
+    setInvigSaving(true);
+    setInvigError('');
+    setInvigNotice('');
+    try {
+      const toAdd = selectedInvigIds.filter((id) => !initialInvigIds.includes(id));
+      const toRemove = initialInvigIds.filter((id) => !selectedInvigIds.includes(id));
+      let added = 0;
+      let removed = 0;
+      if (toAdd.length > 0) {
+        const res = await api.assignInvigilatorsToExam(invigExam.id, toAdd, invigRoom.trim() || 'Main Hall');
+        added = res.assigned.length;
+      }
+      for (const uid of toRemove) {
+        await api.unassignInvigilatorFromExam(invigExam.id, uid);
+        removed += 1;
+      }
+      setInitialInvigIds(selectedInvigIds);
+      setInvigNotice(`Saved: ${added} assigned, ${removed} unassigned.`);
+      if (onRefresh) onRefresh();
+    } catch (err: any) {
+      setInvigError(err?.response?.data?.detail || 'Failed to save invigilator assignments.');
+    } finally {
+      setInvigSaving(false);
+    }
+  };
+
+  const handleDeleteExam = async (exam: Examination) => {
+    if (!window.confirm(`Delete exam ${exam.exam_code}? This only works if there are no submissions or sealed papers.`)) return;
+    setListFeedback(null);
+    try {
+      const res = await api.deleteExam(exam.id);
+      setListFeedback({ ok: true, msg: `Deleted exam ${res.deleted_exam_code}.` });
+      if (onRefresh) onRefresh();
+    } catch (err: any) {
+      setListFeedback({
+        ok: false,
+        msg: err?.response?.data?.detail || 'Failed to delete exam.',
+      });
+    }
+  };
+
+  const paperBadge = (status?: string) => {
+    if (status === 'ENCRYPTED') {
+      return { label: 'PAPER SEALED', cls: 'bg-emerald-950/70 text-emerald-300 border-emerald-600/50' };
+    }
+    if (status === 'COMPROMISED_LOCK') {
+      return { label: 'PAPER QUARANTINED', cls: 'bg-rose-950/80 text-rose-300 border-rose-600/60' };
+    }
+    if (status === 'DRAFT') {
+      return { label: 'DRAFT PAPER', cls: 'bg-amber-950/70 text-amber-300 border-amber-600/50' };
+    }
+    return { label: 'NO PAPER YET', cls: 'bg-slate-900 text-slate-400 border-slate-700' };
+  };
 
   const handleCreateSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,6 +380,21 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
         </div>
       </div>
 
+      {listFeedback && (
+        <div
+          className={`p-3 rounded-xl border text-xs font-mono flex items-center justify-between gap-2 ${
+            listFeedback.ok
+              ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
+              : 'bg-rose-950/50 border-rose-500/50 text-rose-200'
+          }`}
+        >
+          <span>{listFeedback.msg}</span>
+          <button onClick={() => setListFeedback(null)} className="text-slate-300 hover:text-white">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {exams.length === 0 ? (
         <div className="py-12 text-center text-slate-400 border border-dashed border-slate-800 rounded-xl">
           <FileSpreadsheet className="h-10 w-10 mx-auto text-slate-600 mb-2" />
@@ -283,13 +415,31 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
               className="p-5 rounded-xl bg-[#070d1f]/90 border border-slate-800 hover:border-blue-500/40 transition-all flex flex-col justify-between space-y-4"
             >
               <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-blue-400 font-mono">{exam.exam_code}</span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
-                    <ShieldCheck className="h-3 w-3 text-emerald-400" />
-                    <span>{exam.status}</span>
-                  </span>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-bold text-blue-400 font-mono truncate">{exam.exam_code}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
+                      <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                      <span>{exam.status}</span>
+                    </span>
+                    {canScheduleExam && (
+                      <button
+                        onClick={() => handleDeleteExam(exam)}
+                        title="Delete empty exam (no submissions or sealed papers)"
+                        className="p-1 rounded-md text-rose-400 hover:bg-rose-950/60 border border-transparent hover:border-rose-700/50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {role !== 'Candidate' && (
+                  <div className="mb-2">
+                    <span className={`text-[9.5px] font-mono px-2 py-0.5 rounded border ${paperBadge(exam.paper_status).cls}`}>
+                      {paperBadge(exam.paper_status).label}
+                    </span>
+                  </div>
+                )}
                 <h4 className="text-sm font-bold text-slate-100 leading-snug">{exam.title}</h4>
                 <p className="text-xs text-slate-400 font-medium mt-1">{exam.subject}</p>
                 {role === 'Candidate' && (
@@ -322,29 +472,52 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
                 </div>
 
                 {role !== 'Candidate' && (
-                  <div className="text-[11px] font-mono text-slate-500">
-                    Assigned candidates: <strong className="text-slate-200">{exam.candidate_count ?? 0}</strong>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                    <span>Candidates: <strong className="text-slate-200">{exam.candidate_count ?? 0}</strong></span>
+                    <span>Invigilators: <strong className="text-cyan-300">{exam.invigilator_count ?? 0}</strong></span>
                   </div>
                 )}
 
                 {canScheduleExam && (
-                  <button
-                    onClick={() => openEditSchedule(exam)}
-                    className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
-                  >
-                    <CalendarClock className="h-3.5 w-3.5 text-cyan-400" />
-                    <span>Edit Schedule</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      onClick={() => openEditSchedule(exam)}
+                      className="py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all"
+                    >
+                      <CalendarClock className="h-3.5 w-3.5 text-cyan-400" />
+                      <span>Edit Schedule</span>
+                    </button>
+                    <button
+                      onClick={() => openInvigilatorModal(exam)}
+                      className="py-1.5 px-2.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      <span>Invigilators</span>
+                    </button>
+                  </div>
                 )}
 
-                {canAssignCandidates && (
-                  <button
-                    onClick={() => openAssignModal(exam)}
-                    className="w-full py-2 px-3 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" />
-                    <span>Assign Candidates</span>
-                  </button>
+                {(canAssignCandidates || canViewRoster) && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {canAssignCandidates && (
+                      <button
+                        onClick={() => openAssignModal(exam)}
+                        className="py-1.5 px-2.5 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        <span>Candidates</span>
+                      </button>
+                    )}
+                    {canViewRoster && (
+                      <button
+                        onClick={() => openRosterModal(exam)}
+                        className={`${canAssignCandidates ? '' : 'col-span-2 '}py-1.5 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all`}
+                      >
+                        <Users className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>View Roster</span>
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 {onTakeExam && (
@@ -562,6 +735,11 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
                   <option value="ONGOING">ONGOING</option>
                   <option value="COMPLETED">COMPLETED</option>
                 </select>
+                {editScheduleForm.status === 'ONGOING' && editScheduleExam.paper_status !== 'ENCRYPTED' && (
+                  <p className="text-[11px] text-amber-300 mt-1.5">
+                    Heads up: this exam does not have a SEALED question paper yet ({editScheduleExam.paper_status || 'NO_PAPER'}). Ask the Question Paper Manager to seal it before candidates begin.
+                  </p>
+                )}
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setEditScheduleExam(null)} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200">
@@ -625,6 +803,122 @@ export const ExamList: React.FC<ExamListProps> = ({ exams, onTakeExam, onRefresh
                 className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
               >
                 {assignSaving ? 'Saving…' : 'Save Assignments'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rosterExam && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-2xl border border-slate-700 p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-white">Enrolled Candidate Roster</h3>
+                <p className="text-[11px] font-mono text-emerald-300">{rosterExam.exam_code} — {rosterExam.title}</p>
+              </div>
+              <button onClick={() => setRosterExam(null)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {rosterLoading ? (
+              <div className="soc-skeleton h-28" />
+            ) : rosterRows.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-8">No candidates enrolled in this examination yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead className="border-b border-slate-800 text-slate-400 text-[10px] uppercase">
+                    <tr>
+                      <th className="pb-2 pr-3">Candidate</th>
+                      <th className="pb-2 pr-3">Enrollment No</th>
+                      <th className="pb-2 pr-3">Seat</th>
+                      <th className="pb-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {rosterRows.map((r) => (
+                      <tr key={r.id}>
+                        <td className="py-2 pr-3 font-sans">
+                          <div className="font-semibold text-slate-100">{r.full_name}</div>
+                          <div className="text-[11px] font-mono text-slate-400">{r.email}</div>
+                        </td>
+                        <td className="py-2 pr-3 text-blue-300">{r.enrollment_no}</td>
+                        <td className="py-2 pr-3 text-slate-200">{r.seat_number || '—'}</td>
+                        <td className="py-2">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] border ${r.status === 'SUBMITTED' ? 'bg-emerald-950/70 text-emerald-300 border-emerald-600/50' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>
+                            {r.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {invigExam && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-md border border-slate-700 p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-white">Assign Invigilators</h3>
+                <p className="text-[11px] font-mono text-cyan-300">{invigExam.exam_code}</p>
+              </div>
+              <button onClick={() => setInvigExam(null)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {invigError && <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">{invigError}</div>}
+            {invigNotice && <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-500/40 text-xs text-emerald-200">{invigNotice}</div>}
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Exam Room / Hall Label</label>
+              <input
+                value={invigRoom}
+                onChange={(e) => setInvigRoom(e.target.value)}
+                placeholder="e.g. Lab 4 / Hall A"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+              />
+            </div>
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {allInvigilators.map((inv) => (
+                <label
+                  key={inv.id}
+                  className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 cursor-pointer hover:border-cyan-500/40"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedInvigIds.includes(inv.id)}
+                    onChange={() =>
+                      setSelectedInvigIds((prev) =>
+                        prev.includes(inv.id) ? prev.filter((id) => id !== inv.id) : [...prev, inv.id]
+                      )
+                    }
+                    className="accent-cyan-500"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-white">{inv.full_name}</div>
+                    <div className="text-[11px] font-mono text-slate-400">{inv.email}</div>
+                  </div>
+                </label>
+              ))}
+              {allInvigilators.length === 0 && (
+                <p className="text-xs text-slate-500 text-center py-4">No invigilator accounts found.</p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button onClick={() => setInvigExam(null)} className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-200">
+                Close
+              </button>
+              <button
+                onClick={handleSaveInvigilators}
+                disabled={invigSaving}
+                className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold text-white"
+              >
+                {invigSaving ? 'Saving…' : 'Save Invigilators'}
               </button>
             </div>
           </div>

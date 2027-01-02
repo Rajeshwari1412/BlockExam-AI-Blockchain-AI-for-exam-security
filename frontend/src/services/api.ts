@@ -358,6 +358,25 @@ export const api = {
     const res = await apiClient.get(`/exams/${examId}/candidates`);
     return res.data;
   },
+  deleteExam: async (examId: string) => {
+    const res = await apiClient.delete(`/exams/${examId}`);
+    return res.data;
+  },
+  getExamInvigilators: async (examId: string) => {
+    const res = await apiClient.get(`/exams/${examId}/invigilators`);
+    return res.data;
+  },
+  assignInvigilatorsToExam: async (examId: string, userIds: string[], roomLabel: string = 'Main Hall') => {
+    const res = await apiClient.post(`/exams/${examId}/assign-invigilators`, {
+      user_ids: userIds,
+      room_label: roomLabel,
+    });
+    return res.data;
+  },
+  unassignInvigilatorFromExam: async (examId: string, userId: string) => {
+    const res = await apiClient.delete(`/exams/${examId}/invigilators/${userId}`);
+    return res.data;
+  },
   getLiveExamSessions: async () => {
     const res = await apiClient.get('/exams/sessions/live');
     return res.data;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useWebSocket } from '../../context/WebSocketContext';
-import { AlertCircle, ArrowRight, X, ShieldAlert } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { ArrowRight, X, ShieldAlert } from 'lucide-react';
 
 interface LiveAlertBannerProps {
   onInvestigate: (incidentId?: string) => void;
@@ -8,8 +9,13 @@ interface LiveAlertBannerProps {
 
 export const LiveAlertBanner: React.FC<LiveAlertBannerProps> = ({ onInvestigate }) => {
   const { latestAlert, clearAlerts } = useWebSocket();
+  const { user } = useAuth();
+  const canTriage =
+    user?.role === 'Super Admin' ||
+    user?.role === 'Security Analyst' ||
+    user?.role === 'Exam Admin';
 
-  if (!latestAlert) return null;
+  if (!latestAlert || user?.role === 'Candidate') return null;
 
   return (
     <div className="w-full bg-gradient-to-r from-rose-950 via-rose-900 to-amber-950 border-b border-rose-600/60 px-6 py-2.5 shadow-2xl flex items-center justify-between text-slate-100 animate-pulse-slow">
@@ -27,13 +33,15 @@ export const LiveAlertBanner: React.FC<LiveAlertBannerProps> = ({ onInvestigate 
       </div>
 
       <div className="flex items-center gap-3">
-        <button
-          onClick={() => onInvestigate(latestAlert.incident_id)}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold shadow-lg shadow-rose-900/50 transition-all"
-        >
-          <span>Triage Incident</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        {canTriage && (
+          <button
+            onClick={() => onInvestigate(latestAlert.incident_id)}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold shadow-lg shadow-rose-900/50 transition-all"
+          >
+            <span>Triage Incident</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           onClick={clearAlerts}
           className="p-1 text-slate-300 hover:text-white transition-colors"

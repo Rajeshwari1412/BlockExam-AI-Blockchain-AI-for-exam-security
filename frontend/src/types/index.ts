@@ -174,6 +174,9 @@ export interface Examination {
   status: string;
   question_count?: number;
   candidate_count?: number;
+  paper_count?: number;
+  paper_status?: string;
+  invigilator_count?: number;
 }
 
 export interface QuestionPaper {

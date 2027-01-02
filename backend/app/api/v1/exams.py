@@ -16,7 +16,7 @@ from app.core.vault_crypto import (
 )
 from app.models import (
     Examination, Question, QuestionPaper, Candidate, ExamSession,
-    User, ActivityEvent, ExamSubmission, BlockchainRecord
+    User, ActivityEvent, ExamSubmission, BlockchainRecord, ExamInvigilator
 )
 from app.schemas.exam import (
     ExamCreate, ExamOut, QuestionCreate, QuestionPaperCreate, QuestionPaperOut, ExamSessionOut,
@@ -59,6 +59,11 @@ class ExamScheduleUpdate(BaseModel):
 
 class AssignCandidatesRequest(BaseModel):
     user_ids: List[str]
+
+
+class AssignInvigilatorsRequest(BaseModel):
+    user_ids: List[str]
+    room_label: Optional[str] = "Main Hall"
 
 
 class DownloadQuotaUpdate(BaseModel):
@@ -120,6 +125,7 @@ def _compute_session_proctor_summary(db: Session, sess: ExamSession) -> Dict[str
     violations: Dict[str, int] = {}
     score = 0
     decision_source = "NONE"
+    latest_appeal: Optional[Dict[str, str]] = None
     for ev in active_events:
         if ev.event_type in PROCTOR_SIGNAL_WEIGHTS:
             violations[ev.event_type] = violations.get(ev.event_type, 0) + 1
@@ -128,6 +134,17 @@ def _compute_session_proctor_summary(db: Session, sess: ExamSession) -> Dict[str
             decision_source = "AUTO_AGENT"
         elif ev.event_type in ("PROCTOR_WARN", "PROCTOR_TERMINATE"):
             decision_source = "MANUAL_PROCTOR"
+        elif ev.event_type == "PROCTOR_APPEAL":
+            try:
+                p = json.loads(ev.payload_json or "{}")
+                reason_text = p.get("reason", "")
+            except Exception:
+                reason_text = ""
+            if reason_text:
+                latest_appeal = {
+                    "reason": reason_text,
+                    "timestamp": ev.timestamp.strftime("%H:%M:%S UTC") if ev.timestamp else "",
+                }
 
     if sess.status == "TERMINATED":
         score = max(score, 90)
@@ -139,6 +156,7 @@ def _compute_session_proctor_summary(db: Session, sess: ExamSession) -> Dict[str
         "violations": violations,
         "tab_switches": violations.get("TAB_SWITCH", 0),
         "decision_source": decision_source,
+        "latest_appeal": latest_appeal,
     }
 
 
@@ -154,6 +172,16 @@ def _is_candidate_assigned(db: Session, user_id: str, exam_id: str) -> bool:
 def _serialize_exam(db: Session, e: Examination) -> ExamOut:
     q_count = db.query(Question).filter(Question.exam_id == e.id).count()
     c_count = db.query(Candidate).filter(Candidate.exam_id == e.id).count()
+    papers = db.query(QuestionPaper).filter(QuestionPaper.exam_id == e.id).all()
+    if any(p.status == "COMPROMISED_LOCK" for p in papers):
+        paper_status = "COMPROMISED_LOCK"
+    elif any(p.status == "ENCRYPTED" for p in papers):
+        paper_status = "ENCRYPTED"
+    elif papers:
+        paper_status = "DRAFT"
+    else:
+        paper_status = "NO_PAPER"
+    inv_count = db.query(ExamInvigilator).filter(ExamInvigilator.exam_id == e.id).count()
     return ExamOut(
         id=e.id,
         exam_code=e.exam_code,
@@ -169,6 +197,9 @@ def _serialize_exam(db: Session, e: Examination) -> ExamOut:
         created_at=e.created_at,
         question_count=q_count,
         candidate_count=c_count,
+        paper_count=len(papers),
+        paper_status=paper_status,
+        invigilator_count=inv_count,
     )
 
 
@@ -979,6 +1010,114 @@ def list_exam_candidates(
     return out
 
 
+@router.get("/{exam_id}/invigilators")
+def list_exam_invigilators(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Super Admin", "Exam Admin", "Invigilator", "Security Analyst")),
+):
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    rows = db.query(ExamInvigilator).filter(ExamInvigilator.exam_id == exam.id).all()
+    out = []
+    for r in rows:
+        u = db.query(User).filter(User.id == r.user_id).first()
+        out.append({
+            "id": r.id,
+            "user_id": r.user_id,
+            "full_name": u.full_name if u else "Invigilator",
+            "email": u.email if u else "",
+            "room_label": r.room_label or "Main Hall",
+            "assigned_at": r.assigned_at.isoformat() if r.assigned_at else "",
+        })
+    return out
+
+
+@router.post("/{exam_id}/assign-invigilators")
+def assign_invigilators_to_exam(
+    exam_id: str,
+    req: AssignInvigilatorsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*EXAM_SCHEDULERS)),
+):
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    assigned = []
+    skipped = []
+    for uid in req.user_ids:
+        user = db.query(User).filter(User.id == uid, User.role == "Invigilator").first()
+        if not user:
+            skipped.append({"user_id": uid, "reason": "User not found or not an Invigilator"})
+            continue
+        exists = db.query(ExamInvigilator).filter(
+            ExamInvigilator.exam_id == exam.id, ExamInvigilator.user_id == uid
+        ).first()
+        if exists:
+            skipped.append({"user_id": uid, "reason": "Already assigned"})
+            continue
+        db.add(ExamInvigilator(
+            exam_id=exam.id,
+            user_id=uid,
+            room_label=(req.room_label or "Main Hall").strip()[:60],
+        ))
+        assigned.append({"user_id": uid, "email": user.email})
+    db.commit()
+    return {"exam_id": exam.id, "assigned": assigned, "skipped": skipped}
+
+
+@router.delete("/{exam_id}/invigilators/{user_id}")
+def unassign_invigilator_from_exam(
+    exam_id: str,
+    user_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*EXAM_SCHEDULERS)),
+):
+    row = db.query(ExamInvigilator).filter(
+        ExamInvigilator.exam_id == exam_id, ExamInvigilator.user_id == user_id
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Invigilator assignment not found")
+    db.delete(row)
+    db.commit()
+    return {"success": True, "exam_id": exam_id, "unassigned_user_id": user_id}
+
+
+@router.delete("/{exam_id}")
+def delete_empty_exam(
+    exam_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*EXAM_SCHEDULERS)),
+):
+    """Exam Admin / Super Admin only: delete an exam that has no submissions and no sealed/locked papers."""
+    exam = db.query(Examination).filter(Examination.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Examination not found")
+    sub_count = db.query(ExamSubmission).filter(ExamSubmission.exam_id == exam.id).count()
+    if sub_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete exam with {sub_count} submitted result(s).",
+        )
+    sealed_papers = db.query(QuestionPaper).filter(
+        QuestionPaper.exam_id == exam.id,
+        QuestionPaper.status.in_(["ENCRYPTED", "COMPROMISED_LOCK"]),
+    ).count()
+    if sealed_papers > 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete exam with sealed/quarantined question paper(s) anchored on the ledger.",
+        )
+    for p in db.query(QuestionPaper).filter(QuestionPaper.exam_id == exam.id).all():
+        delete_encrypted_file(p.file_uri or "")
+    db.query(ExamInvigilator).filter(ExamInvigilator.exam_id == exam.id).delete()
+    code = exam.exam_code
+    db.delete(exam)
+    db.commit()
+    return {"success": True, "deleted_exam_code": code}
+
+
 @router.get("/{exam_id}/questions-public", response_model=List[ExamQuestionPublic])
 def get_public_exam_questions(
     exam_id: str,
@@ -1589,7 +1728,16 @@ def get_live_exam_sessions(
             sessions_db = db.query(ExamSession).order_by(ExamSession.start_time.desc()).all()
 
     out = []
+    # If an Invigilator has explicit exam assignments, scope them to those exams only.
+    allowed_invig_exam_ids: Optional[set] = None
+    if current_user.role == "Invigilator":
+        invig_rows = db.query(ExamInvigilator.exam_id).filter(ExamInvigilator.user_id == current_user.id).all()
+        if invig_rows:
+            allowed_invig_exam_ids = {r.exam_id for r in invig_rows}
+
     for s in sessions_db:
+        if allowed_invig_exam_ids is not None and s.exam_id not in allowed_invig_exam_ids:
+            continue
         cand = db.query(User).filter(User.id == s.user_id).first()
         exam = db.query(Examination).filter(Examination.id == s.exam_id).first()
         sub = (
@@ -1619,6 +1767,7 @@ def get_live_exam_sessions(
             "risk_score": summary["risk_score"],
             "violations": summary["violations"],
             "decision_source": summary["decision_source"],
+            "latest_appeal": summary["latest_appeal"],
             "webcam_status": "NOT_CONNECTED",
             "tab_switches": tab_switches,
             "started_at": s.start_time.strftime("%H:%M:%S") if s.start_time else "",

@@ -36,6 +36,9 @@ export const LiveProctoringGrid: React.FC = () => {
   };
 
   const getStatusBadge = (status: string) => {
+    if (status === 'TERMINATED') {
+      return 'bg-rose-600/25 text-rose-200 border-rose-500/60 font-bold';
+    }
     if (status.includes('FLAGGED')) {
       return 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse';
     }
@@ -96,6 +99,9 @@ export const LiveProctoringGrid: React.FC = () => {
 
               <h4 className="text-sm font-bold text-slate-100">{sess.candidate_name}</h4>
               <p className="text-[11px] text-slate-400 font-mono">{sess.candidate_email}</p>
+              {sess.exam_code && (
+                <p className="text-[10.5px] font-mono text-blue-300 mt-1">{sess.exam_code}</p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-mono text-slate-400 py-2 border-y border-slate-800/60">
@@ -129,6 +135,16 @@ export const LiveProctoringGrid: React.FC = () => {
                     {sig} ×{String(cnt)}
                   </span>
                 ))}
+              </div>
+            )}
+
+            {sess.latest_appeal?.reason && (
+              <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/50 text-[11px] font-mono space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-amber-300 font-bold uppercase">
+                  <span>Candidate Appeal</span>
+                  <span className="font-normal text-amber-200/80">{sess.latest_appeal.timestamp}</span>
+                </div>
+                <p className="text-amber-100 leading-snug break-words">{sess.latest_appeal.reason}</p>
               </div>
             )}
 

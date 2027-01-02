@@ -22,6 +22,9 @@ class ExamOut(ExamBase):
     created_at: datetime
     question_count: Optional[int] = 0
     candidate_count: Optional[int] = 0
+    paper_count: Optional[int] = 0
+    paper_status: Optional[str] = "NO_PAPER"
+    invigilator_count: Optional[int] = 0
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -396,3 +396,13 @@ class LoginHistory(Base):
     success = Column(Boolean, default=False, nullable=False)
     failure_reason = Column(String(120), nullable=True)
     timestamp = Column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
+
+
+class ExamInvigilator(Base):
+    __tablename__ = "exam_invigilators"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    exam_id = Column(String(36), ForeignKey("examinations.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    room_label = Column(String(60), default="Main Hall")
+    assigned_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
