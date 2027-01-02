@@ -15,12 +15,14 @@ interface LiveProctorMonitorProps {
   active: boolean;
   candidateName: string;
   onViolation: (type: string, reason: string) => void;
+  onCameraStatusChange?: (isLive: boolean) => void;
 }
 
 export const LiveProctorMonitor: React.FC<LiveProctorMonitorProps> = ({
   active,
   candidateName,
   onViolation,
+  onCameraStatusChange,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -63,6 +65,7 @@ export const LiveProctorMonitor: React.FC<LiveProctorMonitorProps> = ({
     }
     setSensorEnabled(false);
     setPermissionState('idle');
+    if (onCameraStatusChange) onCameraStatusChange(false);
   };
 
   const startSensors = async () => {
@@ -100,6 +103,7 @@ export const LiveProctorMonitor: React.FC<LiveProctorMonitorProps> = ({
 
       setSensorEnabled(true);
       setPermissionState('live');
+      if (onCameraStatusChange) onCameraStatusChange(true);
       setTelemetry((prev) => ({
         ...prev,
         cameraActive: stream.getVideoTracks().length > 0,
@@ -108,6 +112,7 @@ export const LiveProctorMonitor: React.FC<LiveProctorMonitorProps> = ({
       }));
     } catch {
       setPermissionState('fallback');
+      if (onCameraStatusChange) onCameraStatusChange(false);
       setTelemetry((prev) => ({
         ...prev,
         cameraActive: false,
@@ -116,6 +121,14 @@ export const LiveProctorMonitor: React.FC<LiveProctorMonitorProps> = ({
       }));
     }
   };
+
+  // Ensure live MediaStream attaches after <video> mounts on permissionState === 'live'
+  useEffect(() => {
+    if (permissionState === 'live' && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [permissionState]);
 
   useEffect(() => {
     if (!active) {

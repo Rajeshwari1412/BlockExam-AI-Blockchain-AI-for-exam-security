@@ -43,6 +43,8 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
   const [appealReason, setAppealReason] = useState<string>('');
   const [appealStatus, setAppealStatus] = useState<string>('');
   const [appealSending, setAppealSending] = useState<boolean>(false);
+  const [cameraLive, setCameraLive] = useState<boolean>(false);
+  const [windowUnfocused, setWindowUnfocused] = useState<boolean>(false);
   const [timeLeft, setTimeLeft] = useState<number>(120 * 60); // 2 hours
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submissionResult, setSubmissionResult] = useState<ExamSubmissionOut | null>(null);
@@ -74,29 +76,7 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
       setIsLoadingQuestions(true);
       try {
         const qData = await api.getPublicExamQuestions(selectedExamId);
-        if (qData && qData.length > 0) {
-          setQuestions(qData);
-        } else {
-          // Fallback if none in db
-          setQuestions([
-            {
-              id: 'q-fb-1',
-              question_text: 'Which consensus mechanism provides deterministic finality without possibility of blockchain reorganization forks?',
-              question_type: 'MCQ',
-              options: ['Proof of Work', 'PBFT (Practical Byzantine Fault Tolerance)', 'Proof of Stake (Longest Chain)', 'Proof of Capacity'],
-              marks: 25,
-              difficulty: 'HARD'
-            },
-            {
-              id: 'q-fb-2',
-              question_text: 'In Ethereum EVM execution, what happens when a smart contract call exhausts all allocated gas units?',
-              question_type: 'MCQ',
-              options: ['State changes persist but code stops', 'Transaction reverts all state modifications and consumes gas', 'Transaction pauses until gas sent', 'Switches to CPU fallback'],
-              marks: 25,
-              difficulty: 'MEDIUM'
-            }
-          ]);
-        }
+        setQuestions(Array.isArray(qData) ? qData : []);
         setCurrentQuestionIndex(0);
         setSelectedAnswers({});
         setSubmissionResult(null);
@@ -117,7 +97,8 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
           setLiveRiskScore(0);
         }
       } catch (err) {
-        console.warn('Using default examination questions', err);
+        console.warn('Failed to load examination questions', err);
+        setQuestions([]);
       } finally {
         setIsLoadingQuestions(false);
       }
@@ -177,15 +158,23 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        setWindowUnfocused(true);
         setTabSwitches((prev) => prev + 1);
         throttledReport('TAB_SWITCH', 'Candidate switched tabs or minimized browser during exam');
+      } else {
+        setWindowUnfocused(false);
       }
     };
 
     const handleWindowBlur = () => {
+      setWindowUnfocused(true);
       if (!document.hidden) {
         throttledReport('WINDOW_BLUR', 'Exam window lost focus (second monitor or external app)');
       }
+    };
+
+    const handleWindowFocus = () => {
+      setWindowUnfocused(false);
     };
 
     const handleClipboardBlock = (e: ClipboardEvent) => {
@@ -209,7 +198,7 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
       const devtoolsCombo =
         key === 'f12' ||
         key === 'printscreen' ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === '3' || key === '4' || key === '5')) ||
         ((e.ctrlKey || e.metaKey) && key === 'u');
       if (devtoolsCombo) {
         e.preventDefault();
@@ -219,6 +208,7 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('copy', handleClipboardBlock);
     document.addEventListener('cut', handleClipboardBlock);
     document.addEventListener('paste', handleClipboardBlock);
@@ -228,6 +218,7 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('copy', handleClipboardBlock);
       document.removeEventListener('cut', handleClipboardBlock);
       document.removeEventListener('paste', handleClipboardBlock);
@@ -351,8 +342,9 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
       {!submissionResult && (
         <LiveProctorMonitor
           active={!submissionResult}
-          candidateName={user?.full_name || 'Alice Montgomery (Candidate)'}
+          candidateName={user?.full_name || 'Candidate'}
           onViolation={(type, reason) => reportProctorTelemetry(type, reason)}
+          onCameraStatusChange={(isLive) => setCameraLive(isLive)}
         />
       )}
 
@@ -419,8 +411,19 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
             Loading examination question paper from cryptographic store...
           </div>
         ) : questions.length === 0 ? (
-          <div className="p-8 text-center text-xs font-mono text-slate-400">
-            No questions available for this exam yet. An administrator can add questions in the Exam Schedules tab.
+          <div className="p-8 text-center text-xs font-mono text-amber-200 bg-amber-950/30 border border-amber-500/40 rounded-xl space-y-1">
+            <div className="font-bold">No Sealed Questions Attached to This Exam Yet</div>
+            <p className="text-slate-300 font-sans">
+              Ask your Question Paper Manager to add questions and seal the paper in the Question Paper Vault before starting.
+            </p>
+          </div>
+        ) : !cameraLive ? (
+          <div className="p-8 text-center rounded-xl bg-slate-950/90 border border-cyan-500/40 space-y-2.5">
+            <Camera className="h-9 w-9 text-cyan-400 mx-auto" />
+            <div className="text-sm font-bold text-white">Camera &amp; Microphone Required to Unlock Exam</div>
+            <p className="text-xs text-slate-300 max-w-md mx-auto">
+              Click <strong className="text-cyan-300">Enable Live WebRTC Proctor</strong> above and allow camera/microphone permission. Questions remain locked until live proctoring is active.
+            </p>
           </div>
         ) : (
           <div className="space-y-5">
@@ -447,10 +450,33 @@ export const CandidateExamTerminal: React.FC<CandidateExamTerminalProps> = ({
               })}
             </div>
 
-            {/* Current Question Box */}
+            {/* Current Question Box (with Dynamic Diagonal Watermark + Auto-Blur Shield) */}
             {currentQ && (
-              <div className="p-5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-4">
-                <div className="flex items-center justify-between text-xs font-mono text-slate-400 border-b border-slate-800/80 pb-2">
+              <div className="relative overflow-hidden p-5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-4 select-none">
+                {/* Repeating Dynamic Candidate Watermark (deters hidden mobile photos & screenshots) */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute inset-0 overflow-hidden opacity-[0.08] z-10 flex flex-wrap items-center justify-around gap-8 -rotate-12 scale-125"
+                >
+                  {Array.from({ length: 12 }).map((_, wi) => (
+                    <span key={wi} className="font-mono text-[11px] font-bold text-cyan-200 whitespace-nowrap">
+                      {user?.email || 'candidate'} · {activeExam?.exam_code || 'EXAM'} · {new Date().toISOString().slice(0, 10)}
+                    </span>
+                  ))}
+                </div>
+
+                {/* Auto-Blur Shield when window loses focus (Win+Shift+S, Alt-Tab, external apps) */}
+                {windowUnfocused && (
+                  <div className="absolute inset-0 z-20 backdrop-blur-md bg-slate-950/75 flex flex-col items-center justify-center text-center p-4 space-y-1.5">
+                    <AlertTriangle className="h-7 w-7 text-amber-400" />
+                    <div className="text-sm font-bold text-amber-200">Screen Blurred — Return to Exam Window</div>
+                    <p className="text-[11px] font-mono text-slate-300">
+                      Questions auto-hide whenever focus leaves this window (protects against Snipping Tool &amp; app switching).
+                    </p>
+                  </div>
+                )}
+
+                <div className="relative z-0 flex items-center justify-between text-xs font-mono text-slate-400 border-b border-slate-800/80 pb-2">
                   <span>
                     Question {currentQuestionIndex + 1} of {questions.length}
                   </span>
